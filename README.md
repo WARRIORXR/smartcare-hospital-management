@@ -76,6 +76,7 @@ The administrator pages (`/admin/dashboard`, `/admin/analytics`, `/admin/manage`
 | `worker/src/routes/` | REST endpoints: `accounts.ts`, `opd.ts`, `beds.ts`, `bloodbank.ts`, `records.ts`, `billing.ts` |
 | `worker/migrations/` | D1 schema (`0001_schema.sql` — 23 tables) and synthetic seed (`0002_seed.sql`) |
 | `wrangler.jsonc` | Cloudflare Pages build directory (`frontend/dist`), D1 binding (`DB` → `smartcare-db`), and `vars` (`DEMO_MODE`, `ALLOW_DEMO_ADMIN`) |
+| `unslop-story/` | Interactive UI transformation story (`story.html`) and rendered MP4 preview (`unslop-story.mp4`) |
 | `DEPLOYMENT.md` | Cloudflare D1 migration, `JWT_SECRET` provisioning, deployment, and admin setup guide |
 
 ```mermaid
@@ -125,7 +126,7 @@ All backend routes are served under `/api` from the same origin by [worker/src/i
 
 **Records, wards, blood bank, billing**
 - Visit notes, structured prescriptions, and lab attachments stored in D1 (`PDF`, `PNG`, or `JPG`, up to `5 MB`).
-- Wards (`General`, `ICU`, `Private`, `Emergency`, etc.) and beds (`available`, `occupied`, `cleaning`) with first-free-bed auto-admission and discharge bed release.
+- Wards (`All wards`, `General`, `ICU`, `Private`, `Emergency`) and beds (`available`, `occupied`, `cleaning`) with ward/bed filters, first-free-bed auto-admission, and discharge bed release.
 - 8-group ABO/Rh blood bank stock tracking (`< 3` unit safety threshold), batch expiry dates, donor registry, and compatible-donor matching on urgent requests.
 - Combined consultation, ward-stay, and custom procedure invoices with server-calculated totals and downloadable `pdf-lib` PDF receipts.
 
