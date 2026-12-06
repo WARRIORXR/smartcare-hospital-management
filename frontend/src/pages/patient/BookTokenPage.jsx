@@ -94,7 +94,12 @@ const BookTokenPage = () => {
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="scroll-x flex items-center gap-1" role="group" aria-label="Filter by department">
-          <button type="button" onClick={() => setSelectedDeptId('')} className={chipClass(selectedDeptId === '')}>
+          <button
+            type="button"
+            aria-pressed={selectedDeptId === ''}
+            onClick={() => setSelectedDeptId('')}
+            className={chipClass(selectedDeptId === '')}
+          >
             All departments
           </button>
           {departments.map((dept) => {

@@ -220,7 +220,7 @@ const DoctorDashboard = () => {
     try {
       setActionLoading(true);
       const res = await opdService.callNextPatient(tokenId);
-      showAlert('success', res.message || 'Next patient called into room!');
+      showAlert('success', res.message || 'Next patient called into room.');
       await loadQueue(true);
     } catch (err) {
       console.error(err);
@@ -572,18 +572,19 @@ const DoctorDashboard = () => {
               </div>
 
               <div className="flex w-full shrink-0 flex-col gap-2 lg:w-64">
-                <button onClick={() => handleComplete()} disabled={actionLoading} className="btn btn-primary">
+                <button type="button" onClick={() => handleComplete()} disabled={actionLoading} className="btn btn-primary">
                   Complete consultation
                 </button>
                 <div className="grid grid-cols-2 gap-2">
                   <button
+                    type="button"
                     onClick={() => handleCallNext()}
                     disabled={actionLoading || waitingList.length === 0}
                     className="btn btn-secondary"
                   >
                     Call next ({waitingList.length})
                   </button>
-                  <button onClick={() => handleSkip()} disabled={actionLoading} className="btn btn-secondary">
+                  <button type="button" onClick={() => handleSkip()} disabled={actionLoading} className="btn btn-secondary">
                     Skip (absent)
                   </button>
                 </div>
@@ -635,6 +636,7 @@ const DoctorDashboard = () => {
             <h3 className="text-base font-semibold text-ink">No patient in the room</h3>
             <p className="mt-1 text-[13px]">Call the next waiting patient when you are ready.</p>
             <button
+              type="button"
               onClick={() => handleCallNext()}
               disabled={actionLoading || waitingList.length === 0}
               className="btn btn-primary mt-4"
@@ -731,7 +733,7 @@ const DoctorDashboard = () => {
                     <th scope="col" className="th">Token</th>
                     <th scope="col" className="th">Patient</th>
                     <th scope="col" className="th">Priority</th>
-                    <th scope="col" className="th">Chief Complaint</th>
+                    <th scope="col" className="th">Complaint</th>
                     <th scope="col" className="th text-right">Actions</th>
                   </tr>
                 </thead>
@@ -739,7 +741,7 @@ const DoctorDashboard = () => {
                   {waitingList.map((token, index) => (
                     <tr
                       key={token.id}
-                      className={`hover:bg-surface/60 transition ${
+                      className={`transition-colors hover:bg-raised/60 ${
                         token.priority === 'emergency' ? 'bg-danger-tint' : ''
                       }`}
                     >
@@ -769,7 +771,7 @@ const DoctorDashboard = () => {
                           disabled={actionLoading}
                           className="btn btn-primary btn-sm"
                         >
-                          Call In
+                          Call now
                         </button>
                         <button
                           type="button"
@@ -817,19 +819,19 @@ const DoctorDashboard = () => {
               <table className="min-w-full divide-y divide-hairline text-left text-xs">
                 <thead>
                   <tr>
-                    <th scope="col" className="th">Assigned Bed</th>
-                    <th scope="col" className="th">Patient Details</th>
-                    <th scope="col" className="th">Ward &amp; Category</th>
+                    <th scope="col" className="th">Bed</th>
+                    <th scope="col" className="th">Patient</th>
+                    <th scope="col" className="th">Ward</th>
                     <th scope="col" className="th">Diagnosis</th>
-                    <th scope="col" className="th">Admitted On</th>
-                    <th scope="col" className="th text-right">Workflow Actions</th>
+                    <th scope="col" className="th">Admitted</th>
+                    <th scope="col" className="th text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {admittedList.map((admission) => (
-                    <tr key={admission.id} className="hover:bg-surface/60 transition">
+                    <tr key={admission.id} className="transition-colors hover:bg-raised/60">
                       <td className="td">
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-danger-tint text-danger border border-danger-line font-mono font-medium text-xs">
+                        <span className="badge badge-danger font-mono">
                           Bed {admission.bed_number}
                         </span>
                       </td>
@@ -898,8 +900,8 @@ const DoctorDashboard = () => {
           <table className="min-w-full divide-y divide-hairline text-left text-xs">
             <thead>
               <tr>
-                <th scope="col" className="th">Token Code</th>
-                <th scope="col" className="th">Patient Details</th>
+                <th scope="col" className="th">Token</th>
+                <th scope="col" className="th">Patient</th>
                 <th scope="col" className="th">Priority</th>
                 <th scope="col" className="th">Status</th>
                 <th scope="col" className="th text-right">Actions</th>
@@ -907,7 +909,7 @@ const DoctorDashboard = () => {
             </thead>
             <tbody>
               {completedList.map((token) => (
-                <tr key={token.id} className="hover:bg-surface/60">
+                <tr key={token.id} className="transition-colors hover:bg-raised/60">
                   <td className="px-5 py-4 font-mono font-medium text-ink">
                     {token.token_code}
                   </td>
@@ -916,7 +918,7 @@ const DoctorDashboard = () => {
                   </td>
                   <td className="td">{getPriorityBadge(token.priority)}</td>
                   <td className="td">
-                    <span className="text-xs font-medium text-success bg-success-tint px-3 py-1 rounded border border-success-line">
+                    <span className="badge badge-success">
                       Completed
                     </span>
                   </td>
@@ -953,14 +955,14 @@ const DoctorDashboard = () => {
           <table className="min-w-full divide-y divide-hairline text-left text-xs">
             <thead>
               <tr>
-                <th scope="col" className="th">Token Code</th>
+                <th scope="col" className="th">Token</th>
                 <th scope="col" className="th">Patient</th>
                 <th scope="col" className="th text-right">Action</th>
               </tr>
             </thead>
             <tbody>
               {skippedList.map((token) => (
-                <tr key={token.id} className="hover:bg-surface/60">
+                <tr key={token.id} className="transition-colors hover:bg-raised/60">
                   <td className="px-5 py-4 font-mono font-medium text-ink">
                     {token.token_code}
                   </td>

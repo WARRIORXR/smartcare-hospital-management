@@ -259,7 +259,7 @@ const Login = () => {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-1.5 cursor-pointer rounded-md px-3 text-xs font-medium text-muted transition-colors hover:text-ink"
+                  className="absolute inset-y-1 right-1 cursor-pointer rounded-md px-2.5 text-xs font-medium text-muted transition-colors hover:bg-raised hover:text-ink"
                 >
                   {showPassword ? 'Hide' : 'Show'}
                 </button>

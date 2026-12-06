@@ -50,6 +50,7 @@ const TYPE_FILTERS = [
   { id: 'general', label: 'General' },
   { id: 'icu', label: 'ICU' },
   { id: 'private', label: 'Private' },
+  { id: 'emergency', label: 'Emergency' },
 ];
 
 const STATUS_FILTERS = [

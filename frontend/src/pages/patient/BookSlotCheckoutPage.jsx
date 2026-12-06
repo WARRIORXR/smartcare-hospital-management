@@ -338,7 +338,7 @@ const BookSlotCheckoutPage = () => {
                         setAppointmentDate(d.iso);
                         setTimeSlot('');
                       }}
-                      className={`cursor-pointer rounded-lg py-2.5 text-center transition-colors shadow-[inset_0_0_0_1px_var(--color-hairline-strong)] ${
+                      className={`cursor-pointer rounded-lg py-2.5 text-center transition-colors shadow-[inset_0_0_0_1px_var(--color-hairline-strong)] disabled:opacity-45 ${
                         selected
                           ? 'bg-cobalt text-white shadow-none'
                           : onLeave

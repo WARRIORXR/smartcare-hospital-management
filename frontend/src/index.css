@@ -110,7 +110,7 @@
   }
   .btn-sm {
     min-height: 32px;
-    padding: 0 8px;
+    padding: 0 10px;
     font-size: 13px;
   }
   .btn-lg {
@@ -335,7 +335,11 @@
   .tab {
     @apply -mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 text-[13px] font-medium whitespace-nowrap text-muted transition-colors cursor-pointer;
   }
-  .tab:hover {
+  .tab:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .tab:hover:not(:disabled) {
     @apply text-ink;
   }
   .tab-active {
@@ -344,8 +348,17 @@
 
   .seg {
     @apply flex h-9 items-center justify-center rounded-lg border border-hairline-strong bg-card px-3 text-[13px] font-medium text-muted transition-colors cursor-pointer;
+    transition-duration: 160ms;
+    transition-timing-function: var(--ease-out);
   }
-  .seg:hover {
+  .seg:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .seg:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .seg:hover:not(:disabled) {
     @apply text-ink;
   }
   .seg-active {
