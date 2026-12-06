@@ -36,10 +36,3 @@ Thumbs.db
 .wrangler
 .dev.vars
 !.dev.vars.example
-
-# =====================
-# Retired Django backend
-# =====================
-# The API lives in worker/. backend/ is ignored until the local leftovers
-# (.env, db.sqlite3, venv/) are deleted by hand.
-/backend/
