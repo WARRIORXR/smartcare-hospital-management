@@ -1,0 +1,1035 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>SmartCare HMS — Unslop Pass</title>
+  <meta name="unslop-steps" content="Spacing, Color and icons, Type and copy, Details" />
+  <meta name="unslop-frame" content="0 0 980" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #f8f7ff;
+      --surface: #ffffff;
+      --raised: #f1efff;
+      --ink: #1e1b4b;
+      --muted: #635f8c;
+      --faint: #847fb2;
+      --accent: #6d28d9;
+      --line: rgba(109, 40, 217, 0.22);
+      --success-bg: #dcfce7;
+      --success-fg: #15803d;
+    }
+
+    body {
+      width: 1440px;
+      min-height: 980px;
+      font-family: "Noto Sans", system-ui, sans-serif;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      overflow-x: hidden;
+    }
+
+    /* Step 0 decorative purple wash layer that drains in Color step */
+    .bg-wash {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(139, 92, 246, 0.16), transparent 46%),
+        radial-gradient(circle at 82% 24%, rgba(59, 130, 246, 0.14), transparent 44%);
+      opacity: 1;
+      z-index: 0;
+    }
+
+    /* Full-width shell anchored so [0..960] holds the entire desktop app row cleanly */
+    .topbar {
+      position: relative;
+      z-index: 2;
+      width: 960px;
+      height: 66px;
+      padding: 0 22px;
+      background-color: rgba(255, 255, 255, 0.94);
+      border-bottom: 1px solid var(--line);
+      border-right: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 14px;
+      background-color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 18px rgba(109, 40, 217, 0.35);
+      flex-shrink: 0;
+    }
+
+    .version-badge {
+      display: inline-flex;
+      align-items: center;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 12px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #6d28d9;
+      background-color: #ede9fe;
+      border: 1px solid #c4b5fd;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .nav-item {
+      height: 34px;
+      padding: 0 11px;
+      border-radius: 17px;
+      display: inline-flex;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .nav-item.active {
+      background-color: #ede9fe;
+      color: #5b21b6;
+      font-weight: 600;
+    }
+
+    .user-area {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .role-badge {
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      display: inline-flex;
+      align-items: center;
+      background-color: var(--success-bg);
+      color: var(--success-fg);
+      border: 1px solid #86efac;
+    }
+
+    .user-meta {
+      text-align: right;
+      font-size: 13px;
+      line-height: 16px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .user-meta small {
+      display: block;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .main {
+      position: relative;
+      z-index: 2;
+      width: 960px;
+      padding: 26px 22px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 17px;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      padding-bottom: 19px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .eyebrow-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 7px;
+    }
+
+    .eyebrow {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 11px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      background-color: #dcfce7;
+      color: #15803d;
+      border: 1px solid #86efac;
+      box-shadow: 0 0 16px rgba(34, 197, 94, 0.28);
+    }
+
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 3px;
+      background-color: #16a34a;
+    }
+
+    .page-title {
+      font-size: 30px;
+      line-height: 36px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    .page-desc {
+      margin-top: 6px;
+      font-size: 14px;
+      line-height: 20px;
+      color: var(--muted);
+    }
+
+    /* Button bar: primary + secondary actions */
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 17px;
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .btn .swap {
+      justify-items: center;
+    }
+
+    .btn-primary {
+      border-radius: 20px;
+      background-color: var(--accent);
+      color: #ffffff;
+      box-shadow: 0 8px 20px rgba(109, 40, 217, 0.34);
+    }
+
+    .btn-secondary {
+      border-radius: 20px;
+      background-color: var(--surface);
+      color: var(--ink);
+      box-shadow: inset 0 0 0 1px rgba(109, 40, 217, 0.3), 0 2px 6px rgba(30, 27, 75, 0.08);
+    }
+
+    .btn-disabled-fix {
+      border-radius: 20px;
+      background-color: #ffffff;
+      color: #635f8c;
+      box-shadow: inset 0 0 0 1px rgba(109, 40, 217, 0.25);
+      opacity: 1;
+    }
+
+    .btn-sm {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 16px;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 600;
+    }
+
+    /* Segmented clinic filter bar */
+    .controls-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .seg-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .seg-label {
+      font-size: 13px;
+      color: var(--muted);
+      margin-right: 4px;
+    }
+
+    .seg-btn {
+      height: 33px;
+      padding: 0 11px;
+      border-radius: 17px;
+      border: 1px solid rgba(109, 40, 217, 0.24);
+      background-color: var(--surface);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      white-space: nowrap;
+    }
+
+    .seg-btn.active {
+      border-color: var(--accent);
+      background-color: #ede9fe;
+      color: var(--accent);
+    }
+
+    .seg-btn.new-pill {
+      opacity: 0;
+      max-width: 0;
+      padding: 0;
+      border-width: 0;
+      overflow: hidden;
+    }
+
+    /* Stat strip */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 13px;
+    }
+
+    .stat-card {
+      background-color: var(--surface);
+      border-radius: 18px;
+      padding: 15px 18px;
+      box-shadow: inset 0 0 0 1px var(--line), 0 10px 26px -12px rgba(109, 40, 217, 0.22);
+    }
+
+    .stat-label {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--faint);
+    }
+
+    .stat-value {
+      margin-top: 4px;
+      font-size: 26px;
+      line-height: 32px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .stat-hint {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* 2-column content area */
+    .grid-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 300px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .left-col {
+      display: flex;
+      flex-direction: column;
+      gap: 17px;
+    }
+
+    .ticket-card {
+      background-color: var(--surface);
+      border-radius: 22px;
+      box-shadow: inset 0 0 0 1px var(--line), 0 18px 40px -14px rgba(109, 40, 217, 0.28);
+      overflow: hidden;
+    }
+
+    .ticket-top {
+      padding: 18px 20px 14px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .ticket-brand {
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--faint);
+    }
+
+    .ticket-code {
+      margin-top: 4px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 38px;
+      line-height: 44px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .ticket-doc {
+      margin-top: 4px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 500;
+      background-color: #ede9fe;
+      color: #5b21b6;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 3px;
+      background-color: var(--accent);
+    }
+
+    .qr-box {
+      width: 68px;
+      height: 68px;
+      border-radius: 10px;
+      padding: 4px;
+      background-color: #ffffff;
+      box-shadow: inset 0 0 0 1px var(--line);
+      flex-shrink: 0;
+    }
+
+    .tear-line {
+      position: relative;
+      margin: 0 20px;
+      border-top: 1px dashed rgba(109, 40, 217, 0.3);
+    }
+
+    .notch {
+      position: absolute;
+      top: -8px;
+      width: 16px;
+      height: 16px;
+      border-radius: 8px;
+      background-color: var(--bg);
+    }
+    .notch.left { left: -28px; }
+    .notch.right { right: -28px; }
+
+    .ticket-facts {
+      padding: 14px 20px 16px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .fact-k {
+      font-size: 12px;
+      color: var(--faint);
+    }
+
+    .fact-v {
+      margin-top: 2px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .table-card {
+      background-color: var(--surface);
+      border-radius: 20px;
+      box-shadow: inset 0 0 0 1px var(--line), 0 12px 26px -14px rgba(109, 40, 217, 0.2);
+      overflow: hidden;
+    }
+
+    .card-hdr {
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .card-hdr-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .queue-row {
+      padding: 12px 20px;
+      display: grid;
+      grid-template-columns: 88px minmax(0, 1fr) 80px auto;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    .queue-row:last-child { border-bottom: 0; }
+
+    .tok-mono {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .row-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .aside-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel-card {
+      background-color: var(--surface);
+      border-radius: 20px;
+      box-shadow: inset 0 0 0 1px var(--line);
+      overflow: hidden;
+    }
+
+    .detail-row {
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    .detail-row:last-child { border-bottom: 0; }
+    .detail-k { color: var(--muted); }
+    .detail-v { font-weight: 600; color: var(--ink); }
+
+    .alert-note {
+      padding: 16px;
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--muted);
+    }
+
+    /* ==========================================================================
+       STEP 1: SPACING (4px grid alignment)
+       ========================================================================== */
+    html.s1 .topbar {
+      height: 56px;
+      padding: 0 24px;
+    }
+    html.s1 .main {
+      padding: 28px 24px 48px;
+      gap: 24px;
+    }
+    html.s1 .page-header {
+      padding-bottom: 24px;
+    }
+    html.s1 .eyebrow-row {
+      margin-bottom: 4px;
+    }
+    html.s1 .actions {
+      gap: 8px;
+    }
+    html.s1 .btn {
+      height: 36px;
+      padding: 0 16px;
+    }
+    html.s1 .btn-sm {
+      height: 32px;
+      padding: 0 12px;
+    }
+    html.s1 .seg-btn {
+      height: 36px;
+      padding: 0 12px;
+    }
+    html.s1 .stat-row {
+      gap: 1px;
+    }
+    html.s1 .stat-card {
+      padding: 16px;
+    }
+    html.s1 .left-col {
+      gap: 24px;
+    }
+    html.s1 .grid-split {
+      gap: 24px;
+    }
+    html.s1 .ticket-top {
+      padding: 20px 20px 16px;
+    }
+    html.s1 .ticket-facts {
+      padding: 16px 20px;
+    }
+    html.s1 .card-hdr {
+      padding: 12px 20px;
+    }
+    html.s1 .queue-row {
+      padding: 12px 20px;
+    }
+    html.s1 .aside-col {
+      gap: 24px;
+    }
+
+    /* ==========================================================================
+       STEP 2: COLOR AND ICONS (#F4F5F7 paper, #FFFFFF card, #16191F ink, #1453D6)
+       ========================================================================== */
+    html.s2 {
+      --bg: #f4f5f7;
+      --surface: #ffffff;
+      --raised: #eef0f3;
+      --ink: #16191f;
+      --muted: #4a5261;
+      --faint: #646c7b;
+      --accent: #1453d6;
+      --line: #e4e6ea;
+    }
+    html.s2 .bg-wash {
+      opacity: 0;
+    }
+    html.s2 .topbar {
+      background-color: #ffffff;
+      border-bottom-color: #e4e6ea;
+      border-right-color: transparent;
+    }
+    html.s2 .brand-mark {
+      background-color: #1453d6;
+      box-shadow: none;
+    }
+    html.s2 .nav-item.active {
+      background-color: #edf2fd;
+      color: #1453d6;
+    }
+    html.s2 .btn-primary {
+      background-color: #1453d6;
+      box-shadow: none;
+    }
+    html.s2 .btn-secondary {
+      background-color: #ffffff;
+      color: #16191f;
+      box-shadow: inset 0 0 0 1px #cbcfd6;
+    }
+    html.s2 .btn-disabled-fix {
+      background-color: #ffffff;
+      color: #4a5261;
+      box-shadow: inset 0 0 0 1px #cbcfd6;
+      opacity: 0.45;
+    }
+    html.s2 .seg-btn {
+      border-color: #cbcfd6;
+      background-color: #ffffff;
+      color: #4a5261;
+    }
+    html.s2 .seg-btn.active {
+      border-color: #1453d6;
+      background-color: #edf2fd;
+      color: #1453d6;
+    }
+    html.s2 .seg-btn.new-pill {
+      opacity: 1;
+      max-width: 112px;
+      padding: 0 12px;
+      border-width: 1px;
+    }
+    html.s2 .stat-card {
+      box-shadow: none;
+    }
+    html.s2 .stat-row {
+      background-color: #e4e6ea;
+      box-shadow: inset 0 0 0 1px #e4e6ea;
+    }
+    html.s2 .ticket-card {
+      box-shadow: inset 0 0 0 1px #e4e6ea, 0 8px 24px rgba(22, 25, 31, 0.06);
+    }
+    html.s2 .ticket-code {
+      color: #16191f;
+    }
+    html.s2 .status-chip {
+      background-color: #edf2fd;
+      color: #1453d6;
+    }
+    html.s2 .status-dot {
+      background-color: #1453d6;
+    }
+    html.s2 .tear-line {
+      border-top-color: #cbcfd6;
+    }
+    html.s2 .table-card,
+    html.s2 .panel-card {
+      box-shadow: inset 0 0 0 1px #e4e6ea;
+    }
+
+    /* ==========================================================================
+       STEP 3: TYPE AND COPY (Sentence case, weights 400–500, no trailing punct)
+       ========================================================================== */
+    html.s3 .page-title {
+      font-size: 28px;
+      line-height: 36px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+    }
+    html.s3 .eyebrow {
+      font-family: "Noto Sans", system-ui, sans-serif;
+      font-weight: 400;
+      font-size: 13px;
+      letter-spacing: 0;
+      text-transform: none;
+      color: #4a5261;
+    }
+    html.s3 .btn,
+    html.s3 .nav-item.active,
+    html.s3 .card-hdr-title,
+    html.s3 .fact-v,
+    html.s3 .detail-v {
+      font-weight: 500;
+    }
+    html.s3 .stat-label {
+      font-size: 13px;
+      font-weight: 400;
+      letter-spacing: 0;
+      text-transform: none;
+      color: #4a5261;
+    }
+    html.s3 .stat-value {
+      font-size: 28px;
+      line-height: 36px;
+      font-weight: 500;
+    }
+    html.s3 .ticket-code {
+      font-weight: 500;
+    }
+
+    /* ==========================================================================
+       STEP 4: DETAILS (Unified 8px control radii, 12px card radii, flat mark)
+       ========================================================================== */
+    html.s4 .brand-mark {
+      border-radius: 8px;
+    }
+    html.s4 .nav-item {
+      border-radius: 6px;
+    }
+    html.s4 .btn,
+    html.s4 .btn-primary,
+    html.s4 .btn-secondary,
+    html.s4 .btn-disabled-fix,
+    html.s4 .btn-sm,
+    html.s4 .seg-btn {
+      border-radius: 8px;
+    }
+    html.s4 .stat-row {
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    html.s4 .stat-card {
+      border-radius: 0;
+    }
+    html.s4 .ticket-card,
+    html.s4 .table-card,
+    html.s4 .panel-card {
+      border-radius: 12px;
+    }
+    html.s4 .qr-box {
+      border-radius: 6px;
+    }
+    html.s4 .status-chip {
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-wash"></div>
+
+  <header class="topbar" data-gap="page">
+    <div class="brand-group">
+      <div class="brand">
+        <span class="brand-mark">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </span>
+        <span>SmartCare</span>
+        <span class="version-badge" data-out="2" data-slop="Version badge">HMS v2.0</span>
+      </div>
+
+      <nav class="nav-links">
+        <span class="nav-item active">Portal</span>
+        <span class="nav-item">Book a token</span>
+        <span class="nav-item">Ward beds</span>
+        <span class="nav-item">Billing</span>
+      </nav>
+    </div>
+
+    <div class="user-area">
+      <span class="role-badge" data-out="2">PATIENT</span>
+      <div class="user-meta">
+        Rahul Kumar
+        <small>PAT-0001</small>
+      </div>
+      <span class="nav-item">Sign out</span>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="page-header" data-gap="page">
+      <div>
+        <div class="eyebrow-row">
+          <span class="eyebrow swap" data-at="3" data-slop="Tracked caps">
+            <span class="from">PATIENT PORTAL</span>
+            <span class="to">Patient · PAT-0001</span>
+          </span>
+          <span class="live-pill" data-out="2">
+            <span class="live-dot"></span>
+            Live Auto-Refresh Active (5s)
+          </span>
+        </div>
+
+        <h1 class="page-title swap" data-at="3">
+          <span class="from">Welcome back, Rahul!</span>
+          <span class="to">Patient portal</span>
+        </h1>
+        <p class="page-desc swap" data-at="3">
+          <span class="from">Track your live OPD queue pass, labs &amp; bills under PAT-0001.</span>
+          <span class="to">Your queue position, records and bills in one place</span>
+        </p>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="btn btn-secondary" data-radius>
+          Care journey
+        </button>
+        <button type="button" class="btn btn-primary" data-radius>
+          <span class="swap" data-at="3">
+            <span class="from">+ Book OPD Token</span>
+            <span class="to">Book a token</span>
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Filter buttons strip showcasing Emergency filter & disabled opacity fix -->
+    <div class="controls-strip" data-gap="page">
+      <div class="seg-group">
+        <span class="seg-label">Ward filter</span>
+        <span class="seg-btn active">All wards</span>
+        <span class="seg-btn">General</span>
+        <span class="seg-btn">ICU</span>
+        <span class="seg-btn">Private</span>
+        <span class="seg-btn new-pill" data-in="2">Emergency</span>
+      </div>
+
+      <div class="seg-group">
+        <span class="seg-label">Slot mode</span>
+        <button type="button" class="btn btn-disabled-fix btn-sm">Disabled state</button>
+      </div>
+    </div>
+
+    <!-- Stat cards morphing into 1px hairline-divided .stat-row -->
+    <section class="stat-row" data-gap="page" data-radius>
+      <div class="stat-card">
+        <div class="stat-label">Waiting</div>
+        <div class="stat-value">3</div>
+        <div class="stat-hint">Cardiology queue</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Consulted today</div>
+        <div class="stat-value">14</div>
+        <div class="stat-hint">Across 5 clinics</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Free beds</div>
+        <div class="stat-value">10</div>
+        <div class="stat-hint">of 20 total beds</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Next turn</div>
+        <div class="stat-value">~30m</div>
+        <div class="stat-hint">Room 101</div>
+      </div>
+    </section>
+
+    <div class="grid-split" data-gap="page">
+      <div class="left-col">
+        <!-- Printed Token Stub Card -->
+        <section class="ticket-card" data-radius data-slop="Heavy shadow">
+          <div class="ticket-top">
+            <div>
+              <div class="ticket-brand">SmartCare Hospital · OPD token</div>
+              <div class="ticket-code">CAR-017</div>
+              <div class="ticket-doc">
+                <span>Dr. Rajesh Sharma</span>
+                <span class="status-chip"><span class="status-dot"></span>Waiting</span>
+              </div>
+            </div>
+            <div class="qr-box">
+              <svg viewBox="0 0 40 40" width="60" height="60" fill="#16191f" aria-hidden="true">
+                <rect x="2" y="2" width="12" height="12" rx="1" fill="none" stroke="#16191f" stroke-width="2.5" />
+                <rect x="6" y="6" width="4" height="4" />
+                <rect x="26" y="2" width="12" height="12" rx="1" fill="none" stroke="#16191f" stroke-width="2.5" />
+                <rect x="30" y="6" width="4" height="4" />
+                <rect x="2" y="26" width="12" height="12" rx="1" fill="none" stroke="#16191f" stroke-width="2.5" />
+                <rect x="6" y="30" width="4" height="4" />
+                <rect x="18" y="6" width="4" height="4" />
+                <rect x="18" y="16" width="4" height="6" />
+                <rect x="26" y="18" width="6" height="4" />
+                <rect x="24" y="26" width="6" height="6" />
+                <rect x="33" y="30" width="5" height="5" />
+              </svg>
+            </div>
+          </div>
+
+          <div class="tear-line">
+            <span class="notch left"></span>
+            <span class="notch right"></span>
+          </div>
+
+          <div class="ticket-facts">
+            <div>
+              <div class="fact-k">Position</div>
+              <div class="fact-v">3 ahead</div>
+            </div>
+            <div>
+              <div class="fact-k">Est. wait</div>
+              <div class="fact-v">~30 min</div>
+            </div>
+            <div>
+              <div class="fact-k">Priority</div>
+              <div class="fact-v">Normal</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Doctor queue action row showing Title Case "Call In" -> sentence case "Call now" -->
+        <section class="table-card">
+          <div class="card-hdr">
+            <span class="card-hdr-title">Queue actions</span>
+            <span style="font-size: 12px; color: var(--faint);">Waiting list</span>
+          </div>
+          <div class="queue-row">
+            <span class="tok-mono">CAR-015</span>
+            <span>Anjali Singh</span>
+            <span style="color: var(--muted);">Room 101</span>
+            <div class="row-actions">
+              <button type="button" class="btn btn-primary btn-sm">
+                <span class="swap" data-at="3">
+                  <span class="from">Call In</span>
+                  <span class="to">Call now</span>
+                </span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm">Admit</button>
+            </div>
+          </div>
+          <div class="queue-row">
+            <span class="tok-mono">CAR-016</span>
+            <span>Amit Joshi</span>
+            <span style="color: var(--muted);">Room 101</span>
+            <div class="row-actions">
+              <button type="button" class="btn btn-primary btn-sm">Call now</button>
+              <button type="button" class="btn btn-secondary btn-sm">Admit</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="aside-col">
+        <section class="panel-card">
+          <div class="card-hdr">
+            <span class="card-hdr-title">Your details</span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--faint);">PAT-0001</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-k">Blood group</span>
+            <span class="detail-v">B+</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-k">Gender</span>
+            <span class="detail-v">Male</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-k">Mobile</span>
+            <span class="detail-v">+91-9822233301</span>
+          </div>
+        </section>
+
+        <section class="panel-card">
+          <div class="card-hdr">
+            <span class="card-hdr-title">Queue alerts</span>
+          </div>
+          <p class="alert-note swap" data-at="3">
+            <span class="from">No queue alerts yet! Notifies when &lt;= 3 away.</span>
+            <span class="to">Alerts appear when you are three places from your turn</span>
+          </p>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
