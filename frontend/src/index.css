@@ -1,6 +1,7 @@
 /* src/index.css
    ---------------
-   Editorial Clinical Design System for SmartCare HMS.
+   SmartCare Hospital design system.
+   Neutral surfaces, three text roles, one accent, toned semantic colours.
 */
 
 @tailwind base;
@@ -8,106 +9,377 @@
 @tailwind utilities;
 
 :root {
-  --color-canvas: #FFFFFF;
-  --color-surface: #F6F8FB;
-  --color-border: #E2E8F0;
-  --color-ink: #0B1220;
-  --color-muted: #526071;
-  --color-primary: #1453D6;
-  --color-primary-tint: #EEF4FF;
+  --color-page: #F4F5F7;
+  --color-card: #FFFFFF;
+  --color-raised: #EEF0F3;
+  --color-hairline: #E4E6EA;
+  --color-hairline-strong: #CBCFD6;
+  --color-ink: #16191F;
+  --color-muted: #4A5261;
+  --color-faint: #646C7B;
+  --color-accent: #1453D6;
+  --color-accent-hover: #0F44B5;
+  --color-accent-tint: #EDF2FD;
   --color-success: #0D7A5F;
   --color-warning: #B45309;
   --color-danger: #C82333;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
 }
 
 @layer base {
   html {
     @apply antialiased scroll-smooth;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 
   body {
-    background-color: var(--color-canvas);
+    background-color: var(--color-page);
     color: var(--color-ink);
-    @apply font-sans selection:bg-cobalt-tint selection:text-cobalt tabular-nums;
+    @apply font-sans selection:bg-cobalt-tint selection:text-cobalt;
+    font-variant-numeric: tabular-nums;
   }
 
+  /* Headings take the colour of their surface, so dark panels keep their own text colour. */
   h1, h2, h3, h4 {
-    @apply font-display tracking-tight;
-    color: var(--color-ink);
+    color: inherit;
+    font-weight: 600;
+  }
+
+  /* Keyboard focus is always visible unless a control draws its own. */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
   }
 
   ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 8px;
+    height: 8px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    @apply bg-slate-300 rounded-full hover:bg-slate-400 transition;
+    background: var(--color-hairline-strong);
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-faint);
   }
 }
 
 @layer components {
-  .editorial-card {
-    @apply bg-white rounded-xl border border-hairline transition duration-150;
+  /* ---------- Page frame ---------- */
+  /* Horizontal frame only; each page keeps its own vertical padding. */
+  .page {
+    @apply mx-auto w-full max-w-[1360px] px-4 sm:px-6 lg:px-8;
   }
 
-  .editorial-card-interactive {
-    @apply bg-white rounded-xl border border-hairline transition duration-150 hover:border-cobalt/40 hover:shadow-[0_8px_24px_-8px_rgba(11,18,32,0.08)];
+  .page-header {
+    @apply flex flex-col gap-4 md:flex-row md:items-end md:justify-between pb-6 mb-6 border-b border-hairline;
   }
 
-  .editorial-surface {
-    @apply bg-surface rounded-xl border border-hairline;
+  .page-title {
+    @apply text-2xl lg:text-[28px] lg:leading-9 font-semibold text-ink;
   }
 
-  .editorial-eyebrow {
-    @apply font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-cobalt;
+  .page-desc {
+    @apply mt-1 text-sm text-muted max-w-2xl leading-5;
   }
 
-  .editorial-btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed;
+  .page-actions {
+    @apply flex flex-wrap items-center gap-2 shrink-0;
   }
 
-  .editorial-btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white hover:bg-surface text-ink border border-hairline text-xs font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed;
+  /* ---------- Buttons ---------- */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg font-medium text-sm cursor-pointer select-none whitespace-nowrap;
+    min-height: 36px;
+    padding: 0 12px;
+    transition-property: color, background-color, border-color, box-shadow;
+    transition-duration: 160ms;
+    transition-timing-function: var(--ease-out);
+  }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .btn-sm {
+    min-height: 32px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .btn-lg {
+    min-height: 44px;
+    padding: 0 20px;
+    font-size: 15px;
   }
 
-  .editorial-input {
-    @apply w-full px-3.5 py-2.5 text-sm bg-white border border-hairline rounded-lg text-ink placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cobalt/20 focus:border-cobalt transition;
+  .btn-primary {
+    @apply bg-cobalt text-white;
+  }
+  .btn-primary:hover:not(:disabled) {
+    @apply bg-cobalt-hover;
   }
 
-  .minimal-card {
-    @apply bg-white rounded-xl border border-hairline transition duration-150;
+  .btn-secondary {
+    @apply bg-card text-ink;
+    box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    @apply bg-raised;
   }
 
-  .minimal-badge {
-    @apply inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium;
+  .btn-quiet {
+    @apply bg-transparent text-muted;
   }
-}
+  .btn-quiet:hover:not(:disabled) {
+    @apply bg-raised text-ink;
+  }
 
-select.editorial-input {
-  appearance: none;
-  -webkit-appearance: none;
-  display: block;
-  width: 100%;
-  height: 42px;
-  padding-top: 0;
-  padding-bottom: 0;
-  padding-left: 0.875rem;
-  padding-right: 2.5rem;
-  line-height: 40px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23526071' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.75rem center;
-}
+  .btn-ink {
+    @apply bg-ink text-white;
+  }
+  .btn-ink:hover:not(:disabled) {
+    background-color: #2B303A;
+  }
 
-select.editorial-input::picker-icon {
-  display: none;
+  .btn-success {
+    @apply bg-success text-white;
+  }
+  .btn-success:hover:not(:disabled) {
+    @apply bg-success-hover;
+  }
+
+  .btn-danger {
+    @apply bg-danger text-white;
+  }
+  .btn-danger:hover:not(:disabled) {
+    @apply bg-danger-hover;
+  }
+
+  .btn-danger-quiet {
+    @apply bg-card text-danger;
+    box-shadow: inset 0 0 0 1px var(--color-danger-line);
+  }
+  .btn-danger-quiet:hover:not(:disabled) {
+    @apply bg-danger-tint;
+  }
+
+  /* ---------- Forms ---------- */
+  .label {
+    @apply block mb-1.5 text-[13px] leading-[18px] font-medium text-muted;
+  }
+
+  .input {
+    @apply w-full rounded-lg bg-card text-sm text-ink;
+    height: 40px;
+    padding: 0 12px;
+    box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
+    transition-property: box-shadow;
+    transition-duration: 160ms;
+    transition-timing-function: var(--ease-out);
+  }
+  .input::placeholder {
+    color: var(--color-faint);
+  }
+  .input:focus {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--color-accent);
+  }
+  .input:disabled {
+    @apply bg-raised text-muted;
+  }
+
+  textarea.input {
+    height: auto;
+    min-height: 96px;
+    padding: 10px 12px;
+    line-height: 20px;
+  }
+
+  select.input {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 36px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23646C7B' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+  }
+  select.input::picker-icon {
+    display: none;
+  }
+
+  /* ---------- Surfaces ---------- */
+  .card {
+    @apply bg-card rounded-xl;
+    box-shadow: inset 0 0 0 1px var(--color-hairline);
+  }
+
+  .card-hover {
+    transition-property: box-shadow, background-color;
+    transition-duration: 160ms;
+    transition-timing-function: var(--ease-out);
+  }
+  .card-hover:hover {
+    box-shadow: inset 0 0 0 1px var(--color-hairline-strong), 0 1px 2px rgba(22, 25, 31, 0.05);
+  }
+
+  .card-header {
+    @apply flex items-center justify-between gap-3 px-5 py-3 border-b border-hairline;
+  }
+
+  .card-title {
+    @apply text-sm font-semibold text-ink;
+  }
+
+  .raised-box {
+    @apply bg-raised rounded-xl;
+    box-shadow: inset 0 0 0 1px var(--color-hairline);
+  }
+
+  /* ---------- Text roles ---------- */
+  .label-meta {
+    @apply text-xs font-medium text-faint;
+  }
+
+  .token-code {
+    @apply font-mono font-medium text-ink;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- Stats ---------- */
+  /* A row of counts reads as one board: a single surface, hairline dividers. */
+  .stat-row {
+    @apply grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-hairline ring-1 ring-hairline md:grid-cols-4;
+  }
+  .stat {
+    @apply bg-card p-4;
+  }
+  .stat-label {
+    @apply text-[13px] leading-[18px] text-muted;
+  }
+  .stat-value {
+    @apply mt-1 text-[28px] leading-9 font-medium text-ink;
+    letter-spacing: -0.02em;
+  }
+  .stat-hint {
+    @apply mt-1 text-xs text-faint;
+  }
+
+  /* ---------- Badges ---------- */
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-md px-2 font-medium text-xs leading-5 whitespace-nowrap;
+  }
+  .badge-neutral {
+    @apply bg-raised text-muted;
+  }
+  .badge-accent {
+    @apply bg-cobalt-tint text-cobalt;
+  }
+  .badge-success {
+    @apply bg-success-tint text-success;
+  }
+  .badge-warning {
+    @apply bg-warning-tint text-warning;
+  }
+  .badge-danger {
+    @apply bg-danger-tint text-danger;
+  }
+  .badge-solid-danger {
+    @apply bg-danger text-white;
+  }
+  .badge-solid-ink {
+    @apply bg-ink text-white;
+  }
+
+  /* ---------- Notice banners ---------- */
+  .alert {
+    @apply flex items-start gap-2.5 rounded-lg px-3.5 py-2.5 text-[13px] leading-[18px] text-ink;
+  }
+  .alert-accent {
+    @apply bg-cobalt-tint;
+  }
+  .alert-success {
+    @apply bg-success-tint;
+  }
+  .alert-warning {
+    @apply bg-warning-tint;
+  }
+  .alert-danger {
+    @apply bg-danger-tint;
+  }
+
+  /* ---------- Tabs and segmented controls ---------- */
+  /* Rows scroll sideways on phones without showing a scrollbar. */
+  .scroll-x {
+    @apply overflow-x-auto overflow-y-hidden;
+    scrollbar-width: none;
+  }
+  .scroll-x::-webkit-scrollbar {
+    display: none;
+  }
+  /* A scrolling row clips whatever sits outside its box, so the focus ring is drawn inside the control. */
+  .scroll-x > :focus-visible {
+    outline-offset: -2px;
+  }
+
+  .tabs {
+    @apply scroll-x flex gap-1 border-b border-hairline;
+  }
+  .tab {
+    @apply -mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 text-[13px] font-medium whitespace-nowrap text-muted transition-colors cursor-pointer;
+  }
+  .tab:hover {
+    @apply text-ink;
+  }
+  .tab-active {
+    @apply border-cobalt text-cobalt;
+  }
+
+  .seg {
+    @apply flex h-9 items-center justify-center rounded-lg border border-hairline-strong bg-card px-3 text-[13px] font-medium text-muted transition-colors cursor-pointer;
+  }
+  .seg:hover {
+    @apply text-ink;
+  }
+  .seg-active {
+    @apply border-cobalt bg-cobalt-tint text-cobalt;
+  }
+
+  .field-hint {
+    @apply mt-1.5 text-[13px] leading-[18px] text-faint;
+  }
+  .field-error {
+    @apply mt-1.5 text-[13px] leading-[18px] text-danger;
+  }
+
+  /* ---------- Tables ---------- */
+  .th {
+    @apply px-3 py-2.5 text-left text-xs font-medium text-muted border-b border-hairline whitespace-nowrap;
+  }
+  .td {
+    @apply px-3 py-3 text-[13px] leading-[18px] text-ink border-b border-hairline align-middle;
+  }
+  tbody tr:last-child .td {
+    border-bottom-width: 0;
+  }
+  /* Outer columns sit further in from the card edge */
+  .th:first-child, .td:first-child {
+    padding-left: 20px;
+  }
+  .th:last-child, .td:last-child {
+    padding-right: 20px;
+  }
+
+  .empty-state {
+    @apply px-6 py-10 text-center text-sm text-muted;
+  }
 }
 
 @media print {

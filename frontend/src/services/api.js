@@ -1,16 +1,16 @@
 /**
  * src/services/api.js
  * -------------------
- * Centralized Axios instance for SmartCare HMS:
- *  - Automatically injects JWT Bearer access token
- *  - Silent refresh-token rotation with request queue lock (for 15m short-lived access tokens)
- *  - Render free-tier cold-start loading detector (>3.5s latency)
- *  - Authenticated binary/blob file download helper (PDF receipts, CSV/PDF reports, lab uploads)
+ * Centralized Axios instance for SmartCare Hospital:
+ *  - Automatically injects the JWT bearer access token
+ *  - Silent refresh-token rotation with a request queue (15-minute access tokens)
+ *  - One helper for reading error messages from API failures
+ *  - Authenticated file download helper (PDF receipts, CSV/PDF reports, lab uploads)
  */
 
 import axios from 'axios';
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -18,36 +18,6 @@ const api = axios.create({
     'Content-Type': 'application/json',
   },
 });
-
-// Track slow requests to surface friendly Render wake-up message
-let activeRequests = 0;
-let coldStartTimer = null;
-
-const emitColdStart = (waking) => {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('smartcare:cold-start', { detail: { waking } }));
-  }
-};
-
-const startRequestTracking = () => {
-  activeRequests += 1;
-  if (activeRequests === 1 && !coldStartTimer) {
-    coldStartTimer = setTimeout(() => {
-      if (activeRequests > 0) emitColdStart(true);
-    }, 3500);
-  }
-};
-
-const finishRequestTracking = () => {
-  activeRequests = Math.max(0, activeRequests - 1);
-  if (activeRequests === 0) {
-    if (coldStartTimer) {
-      clearTimeout(coldStartTimer);
-      coldStartTimer = null;
-    }
-    emitColdStart(false);
-  }
-};
 
 // Refresh rotation mutex & waiting queue
 let isRefreshing = false;
@@ -66,34 +36,27 @@ const clearAuthAndRedirect = () => {
   localStorage.removeItem('smartcare_refresh_token');
   localStorage.removeItem('smartcare_user');
   if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-    window.location.href = '/login';
+    const next = encodeURIComponent(`${window.location.pathname}${window.location.search}`);
+    window.location.href = `/login?next=${next}`;
   }
 };
 
 // Request Interceptor
 api.interceptors.request.use(
   (config) => {
-    startRequestTracking();
     const token = localStorage.getItem('smartcare_access_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
   },
-  (error) => {
-    finishRequestTracking();
-    return Promise.reject(error);
-  }
+  (error) => Promise.reject(error)
 );
 
 // Response Interceptor with silent refresh rotation
 api.interceptors.response.use(
-  (response) => {
-    finishRequestTracking();
-    return response;
-  },
+  (response) => response,
   async (error) => {
-    finishRequestTracking();
     const originalRequest = error.config;
 
     if (
@@ -147,6 +110,30 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+/**
+ * Reads the message from a failed request. Every error response from the API
+ * has the shape { detail, field? }. A response in another shape (`error`,
+ * `message`, or an object of field errors) is still read, and the
+ * caller-supplied line is the last resort.
+ */
+export const apiErrorMessage = (err, fallback = 'Something went wrong. Please try again.') => {
+  const data = err?.response?.data;
+  if (data) {
+    if (typeof data === 'string') return data;
+    const direct = data.detail || data.error || data.message;
+    if (typeof direct === 'string') return direct;
+    if (Array.isArray(direct)) return direct.map((d) => (typeof d === 'string' ? d : d?.message || '')).filter(Boolean).join(' ');
+    if (direct && typeof direct === 'object') {
+      const first = Object.values(direct).flat()[0];
+      if (typeof first === 'string') return first;
+    }
+    const fieldErrors = Object.values(data).flat().filter((v) => typeof v === 'string');
+    if (fieldErrors.length > 0) return fieldErrors.join(' ');
+  }
+  if (err?.code === 'ERR_NETWORK') return 'Could not reach the server. Check your connection and try again.';
+  return fallback;
+};
 
 /**
  * Authenticated file download helper for PDFs, CSV reports, and lab report files.

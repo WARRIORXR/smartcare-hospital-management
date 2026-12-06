@@ -1,42 +1,76 @@
 /**
  * src/pages/beds/BedManagementDashboard.jsx
  * -----------------------------------------
- * Live Bed Availability & Ward Management Dashboard.
+ * Ward beds: which beds are free, occupied or being cleaned, in each ward.
+ * Staff admit a patient to the first free bed of a ward type and discharge
+ * them when they leave. Admins add wards and beds and change a bed's status.
  *
- * Features:
- *  - Live bed availability statistics (Total, Available, Occupied, Cleaning)
- *  - Strict color coding:
- *      * Available -> GREEN (Emerald)
- *      * Occupied  -> RED (Rose)
- *      * Cleaning  -> YELLOW / AMBER
- *  - Admin Ward Creation (General, ICU, Private, etc.)
- *  - Admin Bed Creation (Single & Batch bed generator)
- *  - Instant one-click Bed Status Toggle (Available <-> Occupied <-> Cleaning)
- *  - Ward filter tabs (General, ICU, Private) and Status filters
- *  - Real-time auto-refresh option (5s polling)
+ * Bed status colours: free is green, occupied is red, cleaning is amber.
+ * The page refreshes every 5 seconds while auto-refresh is on.
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { Check, RotateCw, Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import bedService from '../../services/bedService';
 import hospitalService from '../../services/hospitalService';
 import opdService from '../../services/opdService';
 import bloodBankService from '../../services/bloodBankService';
 import PatientJourneyModal from '../../components/common/PatientJourneyModal';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import Modal from '../../components/common/Modal';
+import { useToast } from '../../context/ToastContext';
+import { apiErrorMessage } from '../../services/api';
+import PageLoader from '../../components/common/PageLoader';
+import { usePolling } from '../../hooks/usePolling';
+import { formatDateTime, humanize } from '../../utils/format';
+import { BLOOD_GROUPS, PURPOSES, URGENCY } from '../../utils/blood';
 
 const WARD_TYPE_LABELS = {
-  general: 'General Ward',
+  general: 'General ward',
   icu: 'ICU',
-  private: 'Private Room',
-  semi: 'Semi-Private Room',
-  emergency: 'Emergency Ward',
-  pediatric: 'Pediatric Ward',
-  maternity: 'Maternity Ward',
+  private: 'Private room',
+  semi: 'Semi-private room',
+  emergency: 'Emergency ward',
+  pediatric: 'Paediatric ward',
+  maternity: 'Maternity ward',
 };
+
+const STATUS = {
+  available: { label: 'Free', bar: 'border-l-success', dot: 'bg-success' },
+  occupied: { label: 'Occupied', bar: 'border-l-danger', dot: 'bg-danger' },
+  cleaning: { label: 'Cleaning', bar: 'border-l-warning', dot: 'bg-warning' },
+};
+const statusOf = (status) =>
+  STATUS[status] || { label: humanize(status), bar: 'border-l-hairline-strong', dot: 'bg-faint' };
+
+const TYPE_FILTERS = [
+  { id: 'all', label: 'All wards' },
+  { id: 'general', label: 'General' },
+  { id: 'icu', label: 'ICU' },
+  { id: 'private', label: 'Private' },
+];
+
+const STATUS_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'available', label: 'Free' },
+  { id: 'occupied', label: 'Occupied' },
+  { id: 'cleaning', label: 'Cleaning' },
+];
+
+// [field on the bed, short label, long label]
+const EQUIPMENT = [
+  ['has_oxygen', 'O2', 'oxygen supply'],
+  ['has_ventilator', 'Vent', 'ventilator'],
+  ['has_monitor', 'Monitor', 'patient monitor'],
+];
+
+const TEXT_LINK = 'cursor-pointer text-[13px] font-medium text-cobalt hover:underline';
 
 const BedManagementDashboard = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -44,15 +78,12 @@ const BedManagementDashboard = () => {
     isAuthenticated && user && ['admin', 'doctor', 'reception'].includes(user.role)
   );
   const isAdmin = user?.role === 'admin' || user?.is_staff;
-  const isDoctor = user?.role === 'doctor';
-  const isReception = user?.role === 'reception';
-  const canAdmit = isAdmin || isDoctor || isReception;
+  const canAdmit = isAdmin || user?.role === 'doctor' || user?.role === 'reception';
 
   // Data states
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
-  const [successMsg, setSuccessMsg] = useState(null);
   const actionRef = useRef(false);
 
   const [summary, setSummary] = useState({
@@ -77,6 +108,12 @@ const BedManagementDashboard = () => {
   const [showAddWardModal, setShowAddWardModal] = useState(false);
   const [showAddBedModal, setShowAddBedModal] = useState(false);
   const [selectedBedForAction, setSelectedBedForAction] = useState(null);
+  const [bedDeleteTarget, setBedDeleteTarget] = useState(null);
+
+  // Discharge: { admissionId, bedNumber, patientName, wardName } while the summary is being written
+  const [dischargeTarget, setDischargeTarget] = useState(null);
+  const [dischargeNotes, setDischargeNotes] = useState('');
+  const [discharging, setDischarging] = useState(false);
 
   // Cross-Module Modals (Admit, Blood Request, Journey)
   const [showAdmitModal, setShowAdmitModal] = useState(false);
@@ -146,7 +183,7 @@ const BedManagementDashboard = () => {
       setActiveAdmissions(admissionsData || []);
     } catch (err) {
       console.error('Failed to fetch bed overview:', err);
-      setError('Could not load live bed availability. Ensure backend is running.');
+      setError('Could not load the ward beds. Check the connection and try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -158,44 +195,30 @@ const BedManagementDashboard = () => {
     fetchOverview();
   }, [isAuthorizedBedStaff, fetchOverview]);
 
-  // Auto-refresh interval (every 5s live sync)
-  useEffect(() => {
-    if (!isAuthorizedBedStaff || !autoRefresh) return;
-    const interval = setInterval(() => {
-      fetchOverview(true);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [isAuthorizedBedStaff, autoRefresh, fetchOverview]);
-
-  // Auto-dismiss success notification
-  useEffect(() => {
-    if (successMsg) {
-      const timer = setTimeout(() => setSuccessMsg(null), 4000);
-      return () => clearTimeout(timer);
-    }
-  }, [successMsg]);
+  // Live sync every 5 seconds while auto-refresh is on and the tab is visible
+  usePolling(() => fetchOverview(true), 5000, isAuthorizedBedStaff && autoRefresh);
 
   // Defensive Guard: Only Admin, Doctor, and Receptionist can manage beds
   if (authLoading) {
-    return <div className="p-8 text-center text-gray-500">Checking authorization...</div>;
+    return <PageLoader />;
   }
   if (!isAuthorizedBedStaff) {
     return <Navigate to="/dashboard" replace />;
   }
 
   // Handle Quick Status Change
-  const handleStatusChange = async (bedId, newStatus) => {
+  const handleStatusChange = async (bedId, newStatus, bedNumber) => {
     if (actionRef.current) return;
     actionRef.current = true;
     try {
       await bedService.updateBedStatus(bedId, newStatus);
-      setSuccessMsg(`Bed status successfully updated to ${newStatus.toUpperCase()}`);
+      showToast(`Bed ${bedNumber} is now ${statusOf(newStatus).label.toLowerCase()}.`, 'success');
       // Refresh overview silently
       fetchOverview(true);
       setSelectedBedForAction(null);
     } catch (err) {
       console.error('Failed to update bed status:', err);
-      alert('Failed to update bed status: ' + (err.response?.data?.error || err.message));
+      showToast(apiErrorMessage(err, 'Could not change the bed status.'), 'error');
     } finally {
       actionRef.current = false;
     }
@@ -203,38 +226,56 @@ const BedManagementDashboard = () => {
 
   // Handle Delete Bed
   const handleDeleteBed = async (bedId, bedNumber) => {
-    if (!window.confirm(`Are you sure you want to remove Bed ${bedNumber}?`)) return;
     if (actionRef.current) return;
     actionRef.current = true;
     try {
       await bedService.deleteBed(bedId);
-      setSuccessMsg(`Bed ${bedNumber} removed successfully.`);
+      showToast(`Bed ${bedNumber} removed.`, 'success');
       fetchOverview(true);
       setSelectedBedForAction(null);
     } catch (err) {
       console.error('Failed to delete bed:', err);
-      alert('Failed to delete bed: ' + (err.response?.data?.error || err.message));
+      showToast(apiErrorMessage(err, 'Could not delete the bed.'), 'error');
     } finally {
       actionRef.current = false;
     }
   };
 
   // Handle Discharge Inpatient (Bed becomes Available again)
-  const handleDischargePatient = async (admissionId, bedNumber, patientName = 'Patient') => {
-    const notes = prompt(`Enter discharge summary notes for ${patientName}:`, 'Patient recovered and discharged.');
-    if (notes === null) return; // user cancelled
-    if (actionRef.current) return;
-    actionRef.current = true;
+  const requestDischarge = (adm) => {
+    setSelectedBedForAction(null);
+    setDischargeNotes('');
+    setDischargeTarget({
+      admissionId: adm.id,
+      bedNumber: adm.bed_number,
+      patientName: adm.patient_name || 'the patient',
+      wardName: adm.ward_name || '',
+    });
+  };
 
+  const closeDischarge = () => {
+    if (discharging) return;
+    setDischargeTarget(null);
+  };
+
+  const confirmDischarge = async () => {
+    if (!dischargeTarget || actionRef.current) return;
+    if (!dischargeNotes.trim()) {
+      showToast('Write a short discharge summary first.', 'error');
+      return;
+    }
+    actionRef.current = true;
     try {
-      await bedService.dischargePatient(admissionId, notes);
-      setSuccessMsg(`Patient ${patientName} discharged. Bed ${bedNumber} is now Available again!`);
+      setDischarging(true);
+      await bedService.dischargePatient(dischargeTarget.admissionId, dischargeNotes.trim());
+      showToast(`${dischargeTarget.patientName} is discharged.`, 'success');
+      setDischargeTarget(null);
       fetchOverview(true);
-      setSelectedBedForAction(null);
     } catch (err) {
       console.error('Failed to discharge patient:', err);
-      alert('Failed to discharge patient: ' + (err.response?.data?.error || err.message));
+      showToast(apiErrorMessage(err, 'Could not discharge the patient.'), 'error');
     } finally {
+      setDischarging(false);
       actionRef.current = false;
     }
   };
@@ -259,13 +300,13 @@ const BedManagementDashboard = () => {
         token_id: defaultToken?.id || '',
         patient_id: defaultToken?.patient || defaultPat?.id || '',
         ward_type: 'general',
-        diagnosis: defaultToken?.symptoms || 'Patient Observation & Care',
+        diagnosis: defaultToken?.symptoms || '',
         attending_doctor_id: defaultToken?.doctor || docData?.[0]?.id || '',
       });
       setShowAdmitModal(true);
     } catch (err) {
       console.error('Failed to open admit modal', err);
-      alert('Could not retrieve OPD queue data.');
+      showToast('Could not load the OPD queue. Try again.', 'error');
     }
   };
 
@@ -283,23 +324,25 @@ const BedManagementDashboard = () => {
       };
 
       const res = await bedService.autoAdmitPatient(payload);
-      setSuccessMsg(res.message || 'Patient successfully admitted!');
+      showToast(res.message || 'Patient admitted.', 'success');
       setShowAdmitModal(false);
       fetchOverview(true);
     } catch (err) {
       console.error('Admit failed', err);
-      alert(err?.response?.data?.error || 'Failed to admit patient.');
+      showToast(apiErrorMessage(err, 'Could not admit the patient.'), 'error');
     } finally {
       actionRef.current = false;
     }
   };
 
   // ─── CROSS-MODULE 2: BLOOD REQUEST FOR INPATIENT ───
+  // The group stays empty when the patient's group is not on record, so it is
+  // chosen rather than assumed.
   const openBloodModalForInpatient = (patientId, patientName, bloodGroup, wardLocation) => {
     setBloodForm({
       patient_id: patientId || '',
       patient_name: patientName || '',
-      blood_group: bloodGroup || 'O+',
+      blood_group: BLOOD_GROUPS.includes(bloodGroup) ? bloodGroup : '',
       hospital_ward: wardLocation || '',
       units_required: 1,
       priority: 'urgent',
@@ -311,20 +354,24 @@ const BedManagementDashboard = () => {
 
   const handleBloodSubmit = async (e) => {
     e.preventDefault();
+    if (!bloodForm.blood_group) {
+      showToast('Choose the blood group.', 'error');
+      return;
+    }
     try {
       await bloodBankService.createRequest(bloodForm);
-      setSuccessMsg(`Blood request for ${bloodForm.units_required} unit(s) ${bloodForm.blood_group} submitted successfully!`);
+      showToast(`Blood request for ${bloodForm.units_required} ${bloodForm.units_required === 1 ? 'unit' : 'units'} of ${bloodForm.blood_group} sent.`, 'success');
       setShowBloodModal(false);
     } catch (err) {
       console.error('Failed to submit blood request', err);
-      alert(err?.response?.data?.detail || 'Failed to submit blood request.');
+      showToast(apiErrorMessage(err, 'Could not send the blood request.'), 'error');
     }
   };
 
   // ─── CROSS-MODULE 3: VIEW COMPLETE PATIENT JOURNEY ───
   const openJourneyForPatient = (patientId) => {
     if (!patientId) {
-      alert('No Patient ID linked to this record.');
+      showToast('This record has no patient linked to it.', 'error');
       return;
     }
     setJourneyPatientId(patientId);
@@ -342,13 +389,13 @@ const BedManagementDashboard = () => {
         total_beds: Number(wardForm.total_beds),
         is_active: true,
       });
-      setSuccessMsg(`Ward "${wardForm.name}" created successfully!`);
+      showToast(`Ward "${wardForm.name.trim()}" added.`, 'success');
       setShowAddWardModal(false);
       setWardForm({ name: '', ward_type: 'general', floor_number: 1, total_beds: 10 });
       fetchOverview(true);
     } catch (err) {
       console.error('Failed to create ward:', err);
-      alert('Error creating ward: ' + (err.response?.data?.name?.[0] || err.message));
+      showToast(apiErrorMessage(err, 'Could not add the ward.'), 'error');
     }
   };
 
@@ -356,7 +403,7 @@ const BedManagementDashboard = () => {
   const handleCreateBed = async (e) => {
     e.preventDefault();
     if (!bedForm.ward) {
-      alert('Please select a ward.');
+      showToast('Choose the ward first.', 'error');
       return;
     }
 
@@ -379,7 +426,7 @@ const BedManagementDashboard = () => {
           });
         }
         await bedService.createBed(bedsList);
-        setSuccessMsg(`Successfully generated ${count} beds in ward.`);
+        showToast(`${count} beds added to the ward.`, 'success');
       } else {
         await bedService.createBed({
           ward: bedForm.ward,
@@ -389,7 +436,7 @@ const BedManagementDashboard = () => {
           has_ventilator: bedForm.has_ventilator,
           has_monitor: bedForm.has_monitor,
         });
-        setSuccessMsg(`Bed "${bedForm.bed_number}" created successfully!`);
+        showToast(`Bed ${bedForm.bed_number} added.`, 'success');
       }
 
       setShowAddBedModal(false);
@@ -408,45 +455,7 @@ const BedManagementDashboard = () => {
       fetchOverview(true);
     } catch (err) {
       console.error('Failed to create bed:', err);
-      alert('Error creating bed: ' + (err.response?.data?.non_field_errors?.[0] || err.message));
-    }
-  };
-
-  // Helper for Bed Status Color Scheme
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'available':
-        return {
-          pill: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-          tileBg: 'bg-emerald-50/60 hover:bg-emerald-100/70 border-emerald-300',
-          iconColor: 'text-emerald-600',
-          indicator: 'bg-emerald-500',
-          label: 'Available',
-        };
-      case 'occupied':
-        return {
-          pill: 'bg-rose-100 text-rose-800 border-rose-300',
-          tileBg: 'bg-rose-50/60 hover:bg-rose-100/70 border-rose-300',
-          iconColor: 'text-rose-600',
-          indicator: 'bg-rose-500',
-          label: 'Occupied',
-        };
-      case 'cleaning':
-        return {
-          pill: 'bg-amber-100 text-amber-800 border-amber-300',
-          tileBg: 'bg-amber-50/60 hover:bg-amber-100/70 border-amber-300',
-          iconColor: 'text-amber-600',
-          indicator: 'bg-amber-500',
-          label: 'Cleaning',
-        };
-      default:
-        return {
-          pill: 'bg-gray-100 text-gray-800 border-gray-300',
-          tileBg: 'bg-gray-50 hover:bg-gray-100 border-gray-300',
-          iconColor: 'text-gray-500',
-          indicator: 'bg-gray-400',
-          label: status,
-        };
+      showToast(apiErrorMessage(err, 'Could not add the bed.'), 'error');
     }
   };
 
@@ -474,1003 +483,809 @@ const BedManagementDashboard = () => {
       return { ...ward, filteredBeds: beds };
     });
 
+  const bed = selectedBedForAction;
+  const hasFilters = selectedType !== 'all' || selectedStatus !== 'all' || searchQuery.trim() !== '';
+
   return (
-    <div className="bg-white">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        {/* Banner Alert if any */}
-        {successMsg && (
-          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-clinical-success text-xs font-semibold flex items-center justify-between">
-            <span>{successMsg}</span>
-            <button type="button" onClick={() => setSuccessMsg(null)} className="text-clinical-success hover:opacity-75 font-bold cursor-pointer">
-              ×
+    <div className="page space-y-6 py-8">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Ward beds</h1>
+          <p className="page-desc">
+            Which beds are free and who is in each one. Admit a patient here, and discharge them when they leave.
+          </p>
+        </div>
+
+        <div className="page-actions">
+          <button type="button" onClick={() => fetchOverview(true)} disabled={refreshing} className="btn btn-quiet">
+            <RotateCw size={16} strokeWidth={1.5} className={refreshing ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={() => setAutoRefresh(!autoRefresh)}
+            aria-pressed={autoRefresh}
+            className={`btn btn-quiet ${autoRefresh ? 'text-cobalt' : ''}`}
+          >
+            {autoRefresh ? 'Auto-refresh on' : 'Auto-refresh off'}
+          </button>
+          {canAdmit && (
+            <button type="button" onClick={openAdmitModal} className="btn btn-primary">
+              Admit a patient
             </button>
-          </div>
-        )}
-
-        {/* Editorial Header & Actions */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-hairline">
-          <div className="space-y-1.5">
-            <span className="editorial-eyebrow">Inpatient Care · Real-Time Bed Grid (5s Sync)</span>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-              Ward &amp; Bed Management
-            </h1>
-            <p className="text-xs sm:text-sm text-muted">
-              Monitor live bed availability, admit OPD patients cleanly, coordinate ward care, and discharge directly to billing.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setAutoRefresh(!autoRefresh)}
-              className={`editorial-btn-secondary ${
-                autoRefresh ? 'border-emerald-200 text-clinical-success bg-emerald-50/50' : ''
-              }`}
-            >
-              {autoRefresh ? 'Live (5s)' : 'Paused'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => fetchOverview(true)}
-              disabled={refreshing}
-              className="editorial-btn-secondary"
-              title="Refresh now"
-            >
-              Refresh
-            </button>
-
-            {canAdmit && (
-              <button
-                type="button"
-                onClick={openAdmitModal}
-                className="editorial-btn-primary"
-                title="Admit an OPD waiting patient or registered patient"
-              >
-                + Admit Patient
+          )}
+          {isAdmin && (
+            <>
+              <button type="button" onClick={() => setShowAddWardModal(true)} className="btn btn-secondary">
+                Add ward
               </button>
-            )}
+              <button type="button" onClick={() => setShowAddBedModal(true)} className="btn btn-secondary">
+                Add bed
+              </button>
+            </>
+          )}
+        </div>
+      </div>
 
-            {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setShowAddWardModal(true)}
-                  className="editorial-btn-secondary"
-                >
-                  + Add Ward
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAddBedModal(true)}
-                  className="editorial-btn-secondary"
-                >
-                  + Add Bed
-                </button>
-              </>
-            )}
+      {/* Summary Counters */}
+      <div className="stat-row">
+        <div className="stat">
+          <p className="stat-label">Beds</p>
+          <p className="stat-value">{summary.total_beds}</p>
+          <p className="stat-hint">
+            in {wards.length} {wards.length === 1 ? 'ward' : 'wards'}
+          </p>
+        </div>
+        <div className="stat">
+          <p className="stat-label">Free</p>
+          <p className="stat-value text-success">{summary.available_beds}</p>
+        </div>
+        <div className="stat">
+          <p className="stat-label">Occupied</p>
+          <p className="stat-value">{summary.occupied_beds}</p>
+          {summary.cleaning_beds > 0 && (
+            <p className="stat-hint">
+              {summary.cleaning_beds} {summary.cleaning_beds === 1 ? 'is' : 'are'} being cleaned
+            </p>
+          )}
+        </div>
+        <div className="stat">
+          <p className="stat-label">Occupancy</p>
+          <p className="stat-value">{summary.occupancy_rate}%</p>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-raised">
+            <div
+              className="h-full rounded-full bg-cobalt"
+              style={{ width: `${Math.min(summary.occupancy_rate, 100)}%` }}
+            />
           </div>
         </div>
+      </div>
 
-        {/* Summary Counters */}
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-          <div className="editorial-card p-5">
-            <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider">Total Beds</span>
-            <p className="font-display text-3xl font-bold text-ink mt-1.5">{summary.total_beds}</p>
-            <p className="text-xs text-muted mt-1">{wards.length} Wards Active</p>
+      {/* Main View Selector Tabs */}
+      <div role="tablist" aria-label="Ward views" className="tabs">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewTab === 'grid'}
+          onClick={() => navigate('/beds')}
+          className={`tab ${viewTab === 'grid' ? 'tab-active' : ''}`}
+        >
+          Beds
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewTab === 'admissions'}
+          onClick={() => navigate('/beds/inpatients')}
+          className={`tab ${viewTab === 'admissions' ? 'tab-active' : ''}`}
+        >
+          Inpatients
+          <span className="font-mono text-muted">{activeAdmissions.length}</span>
+        </button>
+      </div>
+
+      {viewTab === 'admissions' ? (
+        <div className="card overflow-hidden">
+          <div className="card-header">
+            <h2 className="card-title">Inpatients</h2>
+            <span className="text-xs text-faint">Discharging a patient releases the bed</span>
           </div>
 
-          <div className="editorial-card p-5 border-emerald-200 bg-emerald-50/40">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] font-semibold text-clinical-success uppercase tracking-wider">Available</span>
-              <span className="w-2 h-2 rounded-full bg-clinical-success animate-pulse" />
+          {loading ? (
+            <PageLoader label="Loading inpatients" />
+          ) : activeAdmissions.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="text-base font-semibold text-ink">No one is admitted</h3>
+              <p className="mt-1 text-[13px]">A patient appears here once they are admitted to a ward.</p>
             </div>
-            <p className="font-display text-3xl font-bold text-clinical-success mt-1.5">{summary.available_beds}</p>
-            <p className="text-xs text-clinical-success mt-1 font-medium">
-              Ready for admission
-            </p>
-          </div>
-
-          <div className="editorial-card p-5 border-rose-200 bg-rose-50/40">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] font-semibold text-clinical-danger uppercase tracking-wider">Occupied</span>
-              <span className="w-2 h-2 rounded-full bg-clinical-danger" />
-            </div>
-            <p className="font-display text-3xl font-bold text-clinical-danger mt-1.5">{summary.occupied_beds}</p>
-            <p className="text-xs text-clinical-danger mt-1 font-medium">
-              Admitted inpatients
-            </p>
-          </div>
-
-          <div className="editorial-card p-5 border-amber-200 bg-amber-50/40">
-            <span className="font-mono text-[10px] font-semibold text-clinical-warning uppercase tracking-wider">Cleaning</span>
-            <p className="font-display text-3xl font-bold text-clinical-warning mt-1.5">{summary.cleaning_beds}</p>
-            <p className="text-xs text-clinical-warning mt-1 font-medium">
-              Undergoing sanitization
-            </p>
-          </div>
-
-          <div className="editorial-card p-5 col-span-2 lg:col-span-1">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider">Occupancy Rate</span>
-              <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded bg-cobalt-tint text-cobalt">LIVE</span>
-            </div>
-            <p className="font-display text-3xl font-bold text-ink mt-1.5">{summary.occupancy_rate}%</p>
-            <div className="w-full bg-surface border border-hairline rounded-full h-1.5 mt-2.5 overflow-hidden">
-              <div
-                className="bg-cobalt h-full rounded-full transition-all duration-500"
-                style={{ width: `${Math.min(summary.occupancy_rate, 100)}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Main View Selector Tabs */}
-        <div className="flex items-center gap-2 border-b border-hairline pb-3">
-          <button
-            type="button"
-            onClick={() => navigate('/beds')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-              viewTab === 'grid'
-                ? 'bg-cobalt text-white border-cobalt'
-                : 'bg-white text-muted border-hairline hover:text-ink hover:bg-surface'
-            }`}
-          >
-            Live Ward &amp; Bed Grid
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate('/beds/inpatients')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-              viewTab === 'admissions'
-                ? 'bg-cobalt text-white border-cobalt'
-                : 'bg-white text-muted border-hairline hover:text-ink hover:bg-surface'
-            }`}
-          >
-            Active Inpatients ({activeAdmissions.length})
-          </button>
-        </div>
-
-        {viewTab === 'admissions' ? (
-          <div className="editorial-card overflow-hidden">
-            <div className="px-6 py-4 bg-surface border-b border-hairline flex items-center justify-between">
-              <div>
-                <h2 className="font-display text-base font-bold text-ink">Current Inpatient Admissions</h2>
-                <p className="text-xs text-muted">
-                  Patients currently occupying hospital beds. Discharging releases the bed immediately.
-                </p>
-              </div>
-              <span className="font-mono px-3 py-1 rounded-lg bg-cobalt-tint text-cobalt text-xs font-semibold border border-cobalt/20">
-                {activeAdmissions.length} Admitted
-              </span>
-            </div>
-
-            {activeAdmissions.length === 0 ? (
-              <div className="p-12 text-center text-muted">
-                <p className="font-display font-bold text-sm text-ink">No Patients Currently Admitted</p>
-                <p className="text-xs mt-1">All hospital beds are currently available or being sanitized.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
-                  <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] font-bold tracking-wider">
-                    <tr>
-                      <th className="px-6 py-3.5">Assigned Bed</th>
-                      <th className="px-6 py-3.5">Patient Details</th>
-                      <th className="px-6 py-3.5">Ward & Category</th>
-                      <th className="px-6 py-3.5">Attending Doctor</th>
-                      <th className="px-6 py-3.5">Diagnosis</th>
-                      <th className="px-6 py-3.5">Admitted On</th>
-                      <th className="px-6 py-3.5 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {activeAdmissions.map((adm) => (
-                      <tr key={adm.id} className="hover:bg-gray-50/80 transition">
-                        <td className="px-6 py-4">
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-50 text-rose-800 border border-rose-300 font-black text-xs">
-                            <span className="w-2 h-2 rounded-full bg-rose-600"></span>
-                            <span>{adm.bed_number}</span>
-                          </span>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th scope="col" className="th">Bed</th>
+                    <th scope="col" className="th">Patient</th>
+                    <th scope="col" className="th">Ward</th>
+                    <th scope="col" className="th">Doctor</th>
+                    <th scope="col" className="th">Reason</th>
+                    <th scope="col" className="th">Admitted</th>
+                    <th scope="col" className="th text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeAdmissions.map((adm) => {
+                    const patientId = adm.patient_id || adm.patient;
+                    return (
+                      <tr key={adm.id} className="transition-colors hover:bg-raised/60">
+                        <td className="td">
+                          <span className="token-code text-base text-ink">{adm.bed_number}</span>
                         </td>
-                        <td className="px-6 py-4">
-                          <div className="font-bold text-gray-900">{adm.patient_name}</div>
-                          <div className="text-xs text-gray-500">
-                            {adm.patient_code} • Gender: {adm.patient_gender} • Blood:{' '}
-                            <span className="text-red-600 font-semibold">{adm.patient_blood_group}</span>
-                          </div>
+                        <td className="td">
+                          <p className="font-medium text-ink">{adm.patient_name}</p>
+                          <p className="mt-0.5 text-xs text-muted">
+                            {[adm.patient_code, adm.patient_blood_group].filter(Boolean).join(' · ')}
+                          </p>
                         </td>
-                        <td className="px-6 py-4">
-                          <div className="font-semibold text-gray-800">{adm.ward_name}</div>
-                          <div className="text-[10px] uppercase font-bold text-gray-500">{adm.ward_type}</div>
+                        <td className="td">
+                          <p className="text-ink">{adm.ward_name}</p>
+                          <p className="mt-0.5 text-xs text-muted">{WARD_TYPE_LABELS[adm.ward_type] || adm.ward_type}</p>
                         </td>
-                        <td className="px-6 py-4 text-xs font-semibold text-gray-700">
-                          {adm.attending_doctor_name || 'Not Assigned'}
-                        </td>
-                        <td className="px-6 py-4 text-xs text-gray-600 max-w-xs truncate">
-                          {adm.diagnosis || 'Clinical Care'}
-                        </td>
-                        <td className="px-6 py-4 text-xs text-gray-500">
-                          {new Date(adm.admission_date).toLocaleString([], {
-                            dateStyle: 'short',
-                            timeStyle: 'short',
-                          })}
-                        </td>
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
+                        <td className="td">{adm.attending_doctor_name || <span className="text-muted">Not assigned</span>}</td>
+                        <td className="td max-w-[260px] truncate text-muted">{adm.diagnosis || 'Not recorded'}</td>
+                        <td className="td whitespace-nowrap">{formatDateTime(adm.admission_date)}</td>
+                        <td className="td text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                            {patientId && (
+                              <button type="button" onClick={() => openJourneyForPatient(patientId)} className={TEXT_LINK}>
+                                Care journey
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => openBloodModalForInpatient(adm.patient_id || adm.patient, adm.patient_name, adm.patient_blood_group, `${adm.ward_name} (Bed ${adm.bed_number})`)}
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-clinical-danger bg-rose-50 hover:bg-rose-100 border border-rose-200 transition cursor-pointer"
-                              title="Request blood for this inpatient"
+                              onClick={() => navigate(`/billing/new?patient=${patientId}`)}
+                              className={TEXT_LINK}
                             >
-                              Blood
+                              Invoice
                             </button>
                             <button
                               type="button"
-                              onClick={() => navigate(`/patient/journey/${adm.patient_id || adm.patient}`)}
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-cobalt bg-cobalt-tint hover:bg-blue-100 border border-cobalt/20 transition cursor-pointer"
-                              title="View complete medical timeline"
+                              onClick={() =>
+                                openBloodModalForInpatient(
+                                  patientId,
+                                  adm.patient_name,
+                                  adm.patient_blood_group,
+                                  `${adm.ward_name}, bed ${adm.bed_number}`
+                                )
+                              }
+                              className={TEXT_LINK}
                             >
-                              Journey
+                              Blood request
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/billing/new?patient=${adm.patient_id || adm.patient}`)}
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-clinical-success bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition cursor-pointer"
-                              title="Generate inpatient ward bill"
-                            >
-                              Bill
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDischargePatient(adm.id, adm.bed_number, adm.patient_name)}
-                              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-ink bg-surface hover:bg-slate-200 border border-hairline transition cursor-pointer"
-                            >
-                              Discharge →
+                            <button type="button" onClick={() => requestDischarge(adm)} className="btn btn-danger-quiet btn-sm">
+                              Discharge
                             </button>
                           </div>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* ── Ward boards ── */
+        <>
+          {/* Filters */}
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[13px] text-muted">Ward</span>
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Ward type">
+                {TYPE_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={selectedType === f.id}
+                    onClick={() => setSelectedType(f.id)}
+                    className={`seg h-8 px-2.5 ${selectedType === f.id ? 'seg-active' : ''}`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[13px] text-muted">Bed</span>
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Bed status">
+                {STATUS_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={selectedStatus === f.id}
+                    onClick={() => setSelectedStatus(f.id)}
+                    className={`seg h-8 px-2.5 ${selectedStatus === f.id ? 'seg-active' : ''}`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative">
+                <Search
+                  size={16}
+                  strokeWidth={1.5}
+                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint"
+                />
+                <input
+                  type="search"
+                  aria-label="Search wards and beds"
+                  placeholder="Ward or bed"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="input h-8 w-44 pl-9 text-[13px] [&::-webkit-search-cancel-button]:appearance-none"
+                />
+              </div>
+            </div>
           </div>
-        ) : (
-          /* ── Grid View ── */
-          <>
-            {/* Filter Controls */}
-            <div className="editorial-surface p-4">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                {/* Ward Type Tabs */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[
-                    { id: 'all', label: 'All Wards' },
-                    { id: 'general', label: 'General Ward' },
-                    { id: 'icu', label: 'ICU' },
-                    { id: 'private', label: 'Private Room' },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setSelectedType(tab.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                        selectedType === tab.id
-                          ? 'bg-cobalt text-white border-cobalt'
-                          : 'bg-white text-muted border-hairline hover:text-ink'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
 
-                {/* Status Filter & Search */}
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="inline-flex items-center gap-1 bg-white p-1 rounded-lg border border-hairline text-xs">
-                    {[
-                      { id: 'all', label: 'All', cls: 'bg-ink text-white' },
-                      { id: 'available', label: 'Available', cls: 'bg-clinical-success text-white' },
-                      { id: 'occupied', label: 'Occupied', cls: 'bg-clinical-danger text-white' },
-                      { id: 'cleaning', label: 'Cleaning', cls: 'bg-clinical-warning text-white' },
-                    ].map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => setSelectedStatus(s.id)}
-                        className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
-                          selectedStatus === s.id ? s.cls : 'text-muted hover:text-ink'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
+          <p className="text-[13px] text-muted">
+            {EQUIPMENT.map(([, short, long]) => (
+              <span key={short} className="mr-4">
+                <span className="font-mono text-ink">{short}</span> {long}
+              </span>
+            ))}
+            {isAdmin && 'Select a bed to change its status.'}
+          </p>
 
-                  <input
-                    type="text"
-                    placeholder="Search ward or bed #..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="editorial-input py-1.5 px-3 text-xs w-48 sm:w-56"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Color & Equipment Legend Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-4 px-2 py-1 text-xs">
-              <div className="flex flex-wrap items-center gap-4">
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">Status:</span>
-                <span className="inline-flex items-center gap-1.5 font-semibold text-clinical-success">
-                  <span className="w-2.5 h-2.5 rounded-full bg-clinical-success" />
-                  Available
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-semibold text-clinical-danger">
-                  <span className="w-2.5 h-2.5 rounded-full bg-clinical-danger" />
-                  Occupied
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-semibold text-clinical-warning">
-                  <span className="w-2.5 h-2.5 rounded-full bg-clinical-warning" />
-                  Cleaning
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-muted">
-                <span className="px-2 py-0.5 rounded bg-surface border border-hairline">O2 Oxygen</span>
-                <span className="px-2 py-0.5 rounded bg-surface border border-hairline">VENT Ventilator</span>
-                <span className="px-2 py-0.5 rounded bg-surface border border-hairline">MON Monitor</span>
-                {isAdmin && <span className="text-cobalt font-semibold ml-1">Click any bed to edit status</span>}
-              </div>
-            </div>
-
-            {/* Live Bed Grid by Ward */}
-            {loading ? (
-              <div className="py-20 text-center">
-                <div className="animate-spin rounded-full h-9 w-9 border-b-2 border-cobalt mx-auto"></div>
-                <p className="mt-4 text-xs text-muted font-medium">Loading live bed occupancy...</p>
-              </div>
-            ) : error ? (
-              <div className="p-8 bg-rose-50 border border-rose-200 rounded-xl text-center text-clinical-danger">
-                <p className="font-semibold text-sm">{error}</p>
-                <button
-                  type="button"
-                  onClick={() => fetchOverview()}
-                  className="mt-3 px-4 py-2 bg-clinical-danger text-white rounded-lg text-xs font-semibold cursor-pointer"
-                >
-                  Retry
+          {loading ? (
+            <PageLoader label="Loading ward beds" />
+          ) : error ? (
+            <div className="alert alert-danger">
+              <p>
+                {error}{' '}
+                <button type="button" onClick={() => fetchOverview()} className="cursor-pointer font-medium text-cobalt hover:underline">
+                  Try again
                 </button>
-              </div>
-            ) : filteredWards.length === 0 ? (
-              <div className="editorial-card p-12 text-center space-y-3">
-                <h3 className="font-display text-base font-bold text-ink">No Wards or Beds Found</h3>
-                <p className="text-xs text-muted max-w-sm mx-auto">
-                  {isAdmin
-                    ? 'Create hospital wards (General, ICU, Private) and add beds to track occupancy.'
-                    : 'No bed records match your active filter criteria.'}
-                </p>
-                {isAdmin && (
+              </p>
+            </div>
+          ) : wards.length === 0 ? (
+            <div className="card empty-state">
+              <h3 className="text-base font-semibold text-ink">No wards yet</h3>
+              <p className="mt-1 text-[13px]">Add a ward, then its beds, to start tracking occupancy.</p>
+              {isAdmin && (
+                <button type="button" onClick={() => setShowAddWardModal(true)} className="btn btn-primary mt-4">
+                  Add a ward
+                </button>
+              )}
+            </div>
+          ) : filteredWards.length === 0 ? (
+            <div className="card empty-state">
+              <h3 className="text-base font-semibold text-ink">No beds match</h3>
+              <p className="mt-1 text-[13px]">
+                No ward or bed matches these filters.{' '}
+                {hasFilters && (
                   <button
                     type="button"
-                    onClick={() => setShowAddWardModal(true)}
-                    className="editorial-btn-primary"
+                    onClick={() => {
+                      setSelectedType('all');
+                      setSelectedStatus('all');
+                      setSearchQuery('');
+                    }}
+                    className="cursor-pointer font-medium text-cobalt hover:underline"
                   >
-                    + Create First Ward
+                    Clear filters
                   </button>
                 )}
-              </div>
-            ) : (
-              <div className="space-y-6">
-                {filteredWards.map((ward) => {
-                  const beds = ward.filteredBeds || [];
-                  return (
-                    <div
-                      key={ward.id}
-                      className="editorial-card overflow-hidden"
-                    >
-                      {/* Ward Header */}
-                      <div className="px-6 py-4 bg-surface border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2.5">
-                            <h2 className="font-display text-base font-bold text-ink">{ward.name}</h2>
-                            <span className="font-mono text-[10px] px-2 py-0.5 rounded font-semibold bg-white border border-hairline text-muted uppercase">
-                              {WARD_TYPE_LABELS[ward.ward_type] || ward.ward_type}
-                            </span>
-                          </div>
-                          <p className="font-mono text-[11px] text-muted mt-0.5">
-                            Floor {ward.floor_number} · Capacity {ward.total_beds} Beds
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {filteredWards.map((ward) => {
+                const beds = ward.filteredBeds || [];
+                const counts = [
+                  `${ward.available_beds_count} free`,
+                  `${ward.occupied_beds_count} occupied`,
+                  ...(ward.cleaning_beds_count ? [`${ward.cleaning_beds_count} cleaning`] : []),
+                ];
+                return (
+                  <section key={ward.id} className="card overflow-hidden">
+                    <div className="card-header">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <h2 className="text-sm font-semibold text-ink">{ward.name}</h2>
+                        <span className="badge badge-neutral">{WARD_TYPE_LABELS[ward.ward_type] || ward.ward_type}</span>
+                        <span className="text-xs text-faint">
+                          Floor {ward.floor_number} · {ward.total_beds} beds
+                        </span>
+                      </div>
+                      <span className="text-[13px] text-muted">{counts.join(' · ')}</span>
+                    </div>
+
+                    <div className="p-5">
+                      {beds.length === 0 ? (
+                        <div className="empty-state py-6">
+                          <p className="text-[13px]">
+                            {ward.beds?.length === 0
+                              ? 'This ward has no beds yet.'
+                              : 'No beds in this ward match the filters.'}
                           </p>
                         </div>
-
-                        <div className="flex items-center gap-2 font-mono text-[11px]">
-                          <span className="px-2.5 py-1 rounded-md bg-emerald-50 text-clinical-success font-semibold border border-emerald-200">
-                            {ward.available_beds_count} Free
-                          </span>
-                          <span className="px-2.5 py-1 rounded-md bg-rose-50 text-clinical-danger font-semibold border border-rose-200">
-                            {ward.occupied_beds_count} Occupied
-                          </span>
-                          {ward.cleaning_beds_count > 0 && (
-                            <span className="px-2.5 py-1 rounded-md bg-amber-50 text-clinical-warning font-semibold border border-amber-200">
-                              {ward.cleaning_beds_count} Cleaning
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Ward Beds Grid */}
-                      <div className="p-6">
-                        {beds.length === 0 ? (
-                          <div className="text-center py-6 text-muted text-xs">
-                            No beds match active filters in this ward.
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setBedForm((prev) => ({ ...prev, ward: ward.id }));
-                                  setShowAddBedModal(true);
-                                }}
-                                className="block mx-auto mt-2 text-cobalt font-semibold hover:underline cursor-pointer"
-                              >
-                                + Add Bed to {ward.name}
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                            {beds.map((bed) => {
-                              const badge = getStatusBadge(bed.status);
-                              return (
-                                <div
-                                  key={bed.id}
-                                  onClick={() => {
-                                    if (isAdmin) setSelectedBedForAction(bed);
-                                  }}
-                                  className={`p-3.5 rounded-xl border transition-all relative flex flex-col justify-between cursor-pointer group ${badge.tileBg}`}
+                      ) : (
+                        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+                          {beds.map((b) => {
+                            const st = statusOf(b.status);
+                            const Tile = isAdmin ? 'button' : 'div';
+                            return (
+                              <li key={b.id}>
+                                <Tile
+                                  {...(isAdmin
+                                    ? {
+                                        type: 'button',
+                                        onClick: () => setSelectedBedForAction(b),
+                                        'aria-label': `Bed ${b.bed_number}, ${st.label.toLowerCase()}. Change status`,
+                                      }
+                                    : {})}
+                                  className={`flex w-full flex-col gap-2 rounded-lg border-l-4 bg-card p-3 text-left shadow-[inset_0_0_0_1px_var(--color-hairline)] ${st.bar} ${
+                                    isAdmin ? 'cursor-pointer transition-colors hover:bg-raised' : ''
+                                  }`}
                                 >
-                                  <div className="flex items-center justify-between">
-                                    <span className="font-mono font-bold text-ink text-sm">
-                                      {bed.bed_number}
-                                    </span>
-                                    <span
-                                      className={`w-2 h-2 rounded-full ${badge.indicator} ${
-                                        bed.status === 'available' ? 'animate-pulse' : ''
-                                      }`}
-                                      title={badge.label}
-                                    />
+                                  <div className="flex items-start justify-between gap-2">
+                                    <span className="token-code text-base leading-6 text-ink">{b.bed_number}</span>
+                                    <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${st.dot}`} />
                                   </div>
-
-                                  <div className="my-2.5 space-y-1.5">
-                                    {bed.status === 'occupied' && (
-                                      <div className="text-[11px] font-semibold text-red-900 truncate">
-                                        {bed.current_patient_name || 'Patient Admitted'}
-                                      </div>
-                                    )}
-
-                                    <div className="flex flex-wrap items-center gap-1 font-mono text-[9px] font-bold">
-                                      {bed.has_oxygen && (
-                                        <span className="px-1.5 py-0.5 rounded bg-white/80 border border-hairline text-ink">O2</span>
-                                      )}
-                                      {bed.has_ventilator && (
-                                        <span className="px-1.5 py-0.5 rounded bg-white/80 border border-hairline text-clinical-danger">VENT</span>
-                                      )}
-                                      {bed.has_monitor && (
-                                        <span className="px-1.5 py-0.5 rounded bg-white/80 border border-hairline text-cobalt">MON</span>
-                                      )}
-                                    </div>
+                                  <p
+                                    className={`min-h-[18px] truncate text-[13px] leading-[18px] ${
+                                      b.status === 'occupied' ? 'text-ink' : 'text-muted'
+                                    }`}
+                                  >
+                                    {b.status === 'occupied' ? b.current_patient_name || 'Patient admitted' : st.label}
+                                  </p>
+                                  <div className="flex flex-wrap gap-1">
+                                    {EQUIPMENT.filter(([key]) => b[key]).map(([, short, long]) => (
+                                      <span key={short} title={long} className="rounded bg-raised px-1.5 font-mono text-xs leading-5 text-muted">
+                                        {short}
+                                      </span>
+                                    ))}
                                   </div>
+                                </Tile>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
 
-                                  <div className="mt-1 flex items-center justify-between">
-                                    <span
-                                      className={`font-mono text-[10px] font-semibold px-2 py-0.5 rounded border ${badge.pill}`}
-                                    >
-                                      {badge.label}
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBedForm((prev) => ({ ...prev, ward: ward.id }));
+                            setShowAddBedModal(true);
+                          }}
+                          className="btn btn-quiet btn-sm mt-4"
+                        >
+                          Add a bed to {ward.name}
+                        </button>
+                      )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </>
-    )}
-  </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
 
       {/* ── Modal: Add Ward ── */}
-      {showAddWardModal && (
-        <div className="fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="editorial-card max-w-md w-full p-6 shadow-2xl">
-            <div className="flex items-start justify-between pb-4 border-b border-hairline">
-              <div>
-                <span className="editorial-eyebrow">Ward Configuration</span>
-                <h3 className="font-display text-lg font-bold text-ink mt-0.5">
-                  Add Hospital Ward
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAddWardModal(false)}
-                className="text-muted hover:text-ink font-bold text-xl cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateWard} className="mt-4 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
-                  Ward Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. General Ward A, ICU-1, Deluxe Private"
-                  value={wardForm.name}
-                  onChange={(e) => setWardForm({ ...wardForm, name: e.target.value })}
-                  className="editorial-input"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
-                  Ward Category *
-                </label>
-                <select
-                  value={wardForm.ward_type}
-                  onChange={(e) => setWardForm({ ...wardForm, ward_type: e.target.value })}
-                  className="editorial-input"
-                >
-                  <option value="general">General Ward</option>
-                  <option value="icu">ICU (Intensive Care Unit)</option>
-                  <option value="private">Private Room</option>
-                  <option value="semi">Semi-Private Room</option>
-                  <option value="emergency">Emergency Ward</option>
-                  <option value="pediatric">Pediatric Ward</option>
-                  <option value="maternity">Maternity Ward</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">
-                    Floor Number
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={wardForm.floor_number}
-                    onChange={(e) => setWardForm({ ...wardForm, floor_number: e.target.value })}
-                    className="editorial-input font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">
-                    Total Capacity
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={wardForm.total_beds}
-                    onChange={(e) => setWardForm({ ...wardForm, total_beds: e.target.value })}
-                    className="editorial-input font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 flex justify-end gap-2 border-t border-hairline">
-                <button
-                  type="button"
-                  onClick={() => setShowAddWardModal(false)}
-                  className="editorial-btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="editorial-btn-primary px-5"
-                >
-                  Save Ward
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={showAddWardModal}
+        onClose={() => setShowAddWardModal(false)}
+        title="Add a ward"
+        footer={
+          <>
+            <button type="button" onClick={() => setShowAddWardModal(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="ward-form" className="btn btn-primary">
+              Add ward
+            </button>
+          </>
+        }
+      >
+        <form id="ward-form" onSubmit={handleCreateWard} className="space-y-4">
+          <div>
+            <label htmlFor="ward-name" className="label">
+              Name
+            </label>
+            <input
+              id="ward-name"
+              type="text"
+              required
+              placeholder="General Ward A"
+              value={wardForm.name}
+              onChange={(e) => setWardForm({ ...wardForm, name: e.target.value })}
+              className="input"
+            />
           </div>
-        </div>
-      )}
+
+          <div>
+            <label htmlFor="ward-type" className="label">
+              Type
+            </label>
+            <select
+              id="ward-type"
+              value={wardForm.ward_type}
+              onChange={(e) => setWardForm({ ...wardForm, ward_type: e.target.value })}
+              className="input"
+            >
+              {Object.entries(WARD_TYPE_LABELS).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="ward-floor" className="label">
+                Floor
+              </label>
+              <input
+                id="ward-floor"
+                type="number"
+                min="0"
+                value={wardForm.floor_number}
+                onChange={(e) => setWardForm({ ...wardForm, floor_number: e.target.value })}
+                className="input font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="ward-beds" className="label">
+                Beds
+              </label>
+              <input
+                id="ward-beds"
+                type="number"
+                min="1"
+                value={wardForm.total_beds}
+                onChange={(e) => setWardForm({ ...wardForm, total_beds: e.target.value })}
+                className="input font-mono"
+              />
+            </div>
+          </div>
+        </form>
+      </Modal>
 
       {/* ── Modal: Add Bed ── */}
-      {showAddBedModal && (
-        <div className="fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="editorial-card max-w-md w-full p-6 shadow-2xl">
-            <div className="flex items-start justify-between pb-4 border-b border-hairline">
-              <div>
-                <span className="editorial-eyebrow">Capacity Setup</span>
-                <h3 className="font-display text-lg font-bold text-ink mt-0.5">
-                  Add Bed(s) to Ward
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAddBedModal(false)}
-                className="text-muted hover:text-ink font-bold text-xl cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateBed} className="mt-4 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
-                  Target Ward *
-                </label>
-                <select
-                  required
-                  value={bedForm.ward}
-                  onChange={(e) => setBedForm({ ...bedForm, ward: e.target.value })}
-                  className="editorial-input"
-                >
-                  <option value="">-- Choose Ward --</option>
-                  {wards.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} ({WARD_TYPE_LABELS[w.ward_type] || w.ward_type}) - Floor {w.floor_number}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <label className="flex items-center gap-2.5 p-3 bg-surface border border-hairline rounded-lg cursor-pointer">
-                <input
-                  type="checkbox"
-                  id="batch_mode"
-                  checked={bedForm.is_batch}
-                  onChange={(e) => setBedForm({ ...bedForm, is_batch: e.target.checked })}
-                  className="rounded text-cobalt w-4 h-4 cursor-pointer"
-                />
-                <span className="text-xs font-semibold text-ink">
-                  Batch add multiple beds (e.g. G-101 to G-105)
-                </span>
-              </label>
-
-              {bedForm.is_batch ? (
-                <div className="grid grid-cols-3 gap-2 p-3 bg-surface rounded-xl border border-hairline">
-                  <div>
-                    <label className="block font-mono text-[10px] font-semibold text-muted uppercase">
-                      Prefix
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. G-"
-                      value={bedForm.batch_prefix}
-                      onChange={(e) => setBedForm({ ...bedForm, batch_prefix: e.target.value })}
-                      className="editorial-input mt-1 py-1.5 px-2 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-mono text-[10px] font-semibold text-muted uppercase">
-                      Start #
-                    </label>
-                    <input
-                      type="number"
-                      value={bedForm.batch_start}
-                      onChange={(e) => setBedForm({ ...bedForm, batch_start: e.target.value })}
-                      className="editorial-input mt-1 py-1.5 px-2 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-mono text-[10px] font-semibold text-muted uppercase">
-                      Count
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="30"
-                      value={bedForm.batch_count}
-                      onChange={(e) => setBedForm({ ...bedForm, batch_count: e.target.value })}
-                      className="editorial-input mt-1 py-1.5 px-2 text-xs font-mono"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">
-                    Bed Identifier / Number *
-                  </label>
-                  <input
-                    type="text"
-                    required={!bedForm.is_batch}
-                    placeholder="e.g. G-101, ICU-01, PVT-204"
-                    value={bedForm.bed_number}
-                    onChange={(e) => setBedForm({ ...bedForm, bed_number: e.target.value })}
-                    className="editorial-input font-mono uppercase"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
-                  Initial Status
-                </label>
-                <select
-                  value={bedForm.status}
-                  onChange={(e) => setBedForm({ ...bedForm, status: e.target.value })}
-                  className="editorial-input"
-                >
-                  <option value="available">Available (Green)</option>
-                  <option value="occupied">Occupied (Red)</option>
-                  <option value="cleaning">Cleaning (Amber)</option>
-                </select>
-              </div>
-
-              <div className="pt-1 space-y-2">
-                <span className="block font-mono text-[10px] font-semibold text-muted uppercase">
-                  Equipment Facilities
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="flex items-center gap-1.5 text-xs text-ink p-2 rounded-lg border border-hairline cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={bedForm.has_oxygen}
-                      onChange={(e) => setBedForm({ ...bedForm, has_oxygen: e.target.checked })}
-                      className="rounded text-cobalt w-3.5 h-3.5"
-                    />
-                    <span className="font-mono text-[11px] font-semibold">O2</span>
-                  </label>
-
-                  <label className="flex items-center gap-1.5 text-xs text-ink p-2 rounded-lg border border-hairline cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={bedForm.has_ventilator}
-                      onChange={(e) => setBedForm({ ...bedForm, has_ventilator: e.target.checked })}
-                      className="rounded text-cobalt w-3.5 h-3.5"
-                    />
-                    <span className="font-mono text-[11px] font-semibold">VENT</span>
-                  </label>
-
-                  <label className="flex items-center gap-1.5 text-xs text-ink p-2 rounded-lg border border-hairline cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={bedForm.has_monitor}
-                      onChange={(e) => setBedForm({ ...bedForm, has_monitor: e.target.checked })}
-                      className="rounded text-cobalt w-3.5 h-3.5"
-                    />
-                    <span className="font-mono text-[11px] font-semibold">MON</span>
-                  </label>
-                </div>
-              </div>
-
-              <div className="pt-4 flex justify-end gap-2 border-t border-hairline">
-                <button
-                  type="button"
-                  onClick={() => setShowAddBedModal(false)}
-                  className="editorial-btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="editorial-btn-primary px-5"
-                >
-                  Save Bed(s)
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={showAddBedModal}
+        onClose={() => setShowAddBedModal(false)}
+        title={bedForm.is_batch ? 'Add several beds' : 'Add a bed'}
+        footer={
+          <>
+            <button type="button" onClick={() => setShowAddBedModal(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="bed-form" className="btn btn-primary">
+              {bedForm.is_batch ? 'Add beds' : 'Add bed'}
+            </button>
+          </>
+        }
+      >
+        <form id="bed-form" onSubmit={handleCreateBed} className="space-y-4">
+          <div>
+            <label htmlFor="bed-ward" className="label">
+              Ward
+            </label>
+            <select
+              id="bed-ward"
+              required
+              value={bedForm.ward}
+              onChange={(e) => setBedForm({ ...bedForm, ward: e.target.value })}
+              className="input"
+            >
+              <option value="">Choose a ward</option>
+              {wards.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name} · {WARD_TYPE_LABELS[w.ward_type] || w.ward_type} · floor {w.floor_number}
+                </option>
+              ))}
+            </select>
           </div>
-        </div>
-      )}
 
-      {/* ── Modal: Bed Quick Action & Status Changer ── */}
-      {selectedBedForAction && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-scaleUp">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+          <div>
+            <p className="label">Number of beds</p>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Number of beds">
+              {[
+                { id: false, label: 'One bed' },
+                { id: true, label: 'Several, numbered in a row' },
+              ].map((opt) => (
+                <button
+                  key={String(opt.id)}
+                  type="button"
+                  aria-pressed={bedForm.is_batch === opt.id}
+                  onClick={() => setBedForm({ ...bedForm, is_batch: opt.id })}
+                  className={`seg ${bedForm.is_batch === opt.id ? 'seg-active' : ''}`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {bedForm.is_batch ? (
+            <div className="raised-box grid grid-cols-3 gap-2 p-3">
               <div>
-                <h3 className="text-base font-extrabold text-gray-900">
-                  Bed {selectedBedForAction.bed_number}
-                </h3>
-                <p className="text-xs text-gray-500">{selectedBedForAction.ward_name}</p>
+                <label htmlFor="bed-prefix" className="label mb-1">
+                  Prefix
+                </label>
+                <input
+                  id="bed-prefix"
+                  type="text"
+                  placeholder="G-"
+                  value={bedForm.batch_prefix}
+                  onChange={(e) => setBedForm({ ...bedForm, batch_prefix: e.target.value })}
+                  className="input px-2 font-mono"
+                />
               </div>
-              <button
-                onClick={() => setSelectedBedForAction(null)}
-                className="text-gray-400 hover:text-gray-600 font-bold"
-              >
-                ✕
-              </button>
+              <div>
+                <label htmlFor="bed-start" className="label mb-1">
+                  Starts at
+                </label>
+                <input
+                  id="bed-start"
+                  type="number"
+                  value={bedForm.batch_start}
+                  onChange={(e) => setBedForm({ ...bedForm, batch_start: e.target.value })}
+                  className="input px-2 font-mono"
+                />
+              </div>
+              <div>
+                <label htmlFor="bed-count" className="label mb-1">
+                  Count
+                </label>
+                <input
+                  id="bed-count"
+                  type="number"
+                  min="1"
+                  max="30"
+                  value={bedForm.batch_count}
+                  onChange={(e) => setBedForm({ ...bedForm, batch_count: e.target.value })}
+                  className="input px-2 font-mono"
+                />
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label htmlFor="bed-number" className="label">
+                Bed number
+              </label>
+              <input
+                id="bed-number"
+                type="text"
+                required={!bedForm.is_batch}
+                placeholder="G-101"
+                value={bedForm.bed_number}
+                onChange={(e) => setBedForm({ ...bedForm, bed_number: e.target.value })}
+                className="input font-mono"
+              />
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="bed-status" className="label">
+              Status
+            </label>
+            <select
+              id="bed-status"
+              value={bedForm.status}
+              onChange={(e) => setBedForm({ ...bedForm, status: e.target.value })}
+              className="input"
+            >
+              {Object.entries(STATUS).map(([id, s]) => (
+                <option key={id} value={id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <p className="label">Equipment</p>
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Equipment">
+              {EQUIPMENT.map(([key, , long]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={bedForm[key]}
+                  onClick={() => setBedForm({ ...bedForm, [key]: !bedForm[key] })}
+                  className={`seg ${bedForm[key] ? 'seg-active' : ''}`}
+                >
+                  {long}
+                </button>
+              ))}
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      {/* ── Modal: Bed status and actions ── */}
+      <Modal
+        open={Boolean(bed)}
+        onClose={() => setSelectedBedForAction(null)}
+        title={`Bed ${bed?.bed_number || ''}`}
+        subtitle={bed?.ward_name || ''}
+        footer={
+          <>
+            <button type="button" onClick={() => setBedDeleteTarget(bed)} className="btn btn-danger-quiet btn-sm mr-auto">
+              Delete bed
+            </button>
+            <button type="button" onClick={() => setSelectedBedForAction(null)} className="btn btn-secondary">
+              Close
+            </button>
+          </>
+        }
+      >
+        {bed && (
+          <div className="space-y-4">
+            <div role="radiogroup" aria-label="Bed status" className="overflow-hidden rounded-lg ring-1 ring-hairline">
+              {Object.entries(STATUS).map(([id, s]) => {
+                const current = bed.status === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={current}
+                    onClick={() => handleStatusChange(bed.id, id, bed.bed_number)}
+                    className={`flex w-full cursor-pointer items-center justify-between border-b border-hairline px-3 py-2.5 text-left text-sm last:border-b-0 ${
+                      current ? 'bg-cobalt-tint text-cobalt' : 'bg-card text-ink hover:bg-raised'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span className={`h-2.5 w-2.5 rounded-full ${s.dot}`} />
+                      {s.label}
+                    </span>
+                    {current && <Check size={16} strokeWidth={1.5} />}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="py-4 space-y-3">
-              <p className="text-xs font-bold text-gray-600 uppercase tracking-wider">
-                Change Bed Status:
-              </p>
+            <dl className="space-y-1.5 text-[13px]">
+              {EQUIPMENT.map(([key, , long]) => (
+                <div key={key} className="flex items-center justify-between gap-4">
+                  <dt className="text-muted">{long.charAt(0).toUpperCase() + long.slice(1)}</dt>
+                  <dd className="text-ink">{bed[key] ? 'Yes' : 'No'}</dd>
+                </div>
+              ))}
+            </dl>
 
-              {/* Status Buttons */}
-              <div className="grid grid-cols-1 gap-2">
-                {/* Available -> GREEN */}
-                <button
-                  onClick={() => handleStatusChange(selectedBedForAction.id, 'available')}
-                  className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold border flex items-center justify-between transition ${
-                    selectedBedForAction.status === 'available'
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-md'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                    Mark Available (Free)
-                  </span>
-                  <span className="text-2xs font-semibold">GREEN</span>
-                </button>
-
-                {/* Occupied -> RED */}
-                <button
-                  onClick={() => handleStatusChange(selectedBedForAction.id, 'occupied')}
-                  className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold border flex items-center justify-between transition ${
-                    selectedBedForAction.status === 'occupied'
-                      ? 'bg-rose-600 text-white border-rose-600 shadow-md'
-                      : 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                    Mark Occupied (Admitted)
-                  </span>
-                  <span className="text-2xs font-semibold">RED</span>
-                </button>
-
-                {/* Cleaning -> AMBER */}
-                <button
-                  onClick={() => handleStatusChange(selectedBedForAction.id, 'cleaning')}
-                  className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold border flex items-center justify-between transition ${
-                    selectedBedForAction.status === 'cleaning'
-                      ? 'bg-amber-600 text-white border-amber-600 shadow-md'
-                      : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                    Mark Cleaning (Disinfection)
-                  </span>
-                  <span className="text-2xs font-semibold">YELLOW</span>
-                </button>
-              </div>
-
-              {/* Equipment Info */}
-              <div className="pt-3 border-t border-gray-100 text-xs text-gray-500 space-y-1">
-                <p>
-                  <strong>Oxygen:</strong> {selectedBedForAction.has_oxygen ? '✅ Yes' : '❌ No'}
+            {bed.status === 'occupied' && (
+              <div className="space-y-3 border-t border-hairline pt-4">
+                <p className="text-[13px] text-ink">
+                  <span className="text-muted">Patient</span> {bed.current_patient_name || 'Not recorded'}
                 </p>
-                <p>
-                  <strong>Ventilator:</strong>{' '}
-                  {selectedBedForAction.has_ventilator ? '✅ Yes' : '❌ No'}
-                </p>
-                {selectedBedForAction.current_patient_name && (
-                  <p className="text-rose-700 font-semibold">
-                    <strong>Patient:</strong> {selectedBedForAction.current_patient_name}
-                  </p>
-                )}
-              </div>
-
-              {/* Cross-Module Actions if Bed Occupied */}
-              {selectedBedForAction.status === 'occupied' && (
-                <div className="pt-2 space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const b = selectedBedForAction;
-                        setSelectedBedForAction(null);
-                        openBloodModalForInpatient(
-                          b.current_patient_id,
-                          b.current_patient_name,
-                          b.current_patient_blood_group,
-                          `${b.ward_name} (Bed ${b.bed_number})`
-                        );
-                      }}
-                      className="py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 transition flex items-center justify-center gap-1"
-                    >
-                      <span>🩸</span>
-                      <span>Request Blood</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const b = selectedBedForAction;
-                        setSelectedBedForAction(null);
-                        if (b.current_patient_id) {
-                          openJourneyForPatient(b.current_patient_id);
-                        } else {
-                          alert('Patient record is not directly linked.');
-                        }
-                      }}
-                      className="py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs border border-indigo-200 transition flex items-center justify-center gap-1"
-                    >
-                      <span>📜</span>
-                      <span>View Journey</span>
-                    </button>
-                  </div>
-
-                  {selectedBedForAction.current_admission_id && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const b = bed;
+                      setSelectedBedForAction(null);
+                      openBloodModalForInpatient(
+                        b.current_patient_id,
+                        b.current_patient_name,
+                        b.current_patient_blood_group,
+                        `${b.ward_name}, bed ${b.bed_number}`
+                      );
+                    }}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Blood request
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const b = bed;
+                      setSelectedBedForAction(null);
+                      if (b.current_patient_id) openJourneyForPatient(b.current_patient_id);
+                      else showToast('This bed has no patient record linked to it.', 'error');
+                    }}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Care journey
+                  </button>
+                  {bed.current_admission_id && (
                     <button
                       type="button"
                       onClick={() =>
-                        handleDischargePatient(
-                          selectedBedForAction.current_admission_id,
-                          selectedBedForAction.bed_number,
-                          selectedBedForAction.current_patient_name
-                        )
+                        requestDischarge({
+                          id: bed.current_admission_id,
+                          bed_number: bed.bed_number,
+                          patient_name: bed.current_patient_name,
+                          ward_name: bed.ward_name,
+                        })
                       }
-                      className="w-full py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-1.5"
+                      className="btn btn-danger-quiet btn-sm"
                     >
-                      <span>🚪</span>
-                      <span>Discharge Patient & Free Bed</span>
+                      Discharge
                     </button>
                   )}
-                  <p className="text-2xs text-gray-500 text-center">
-                    Bed will automatically become Available (Green) upon discharge.
-                  </p>
                 </div>
-              )}
-            </div>
-
-            <div className="pt-3 border-t border-gray-100 flex items-center justify-between">
-              <button
-                onClick={() =>
-                  handleDeleteBed(selectedBedForAction.id, selectedBedForAction.bed_number)
-                }
-                className="text-xs text-red-600 hover:text-red-800 font-bold"
-              >
-                🗑️ Delete Bed
-              </button>
-              <button
-                onClick={() => setSelectedBedForAction(null)}
-                className="px-4 py-1.5 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 transition"
-              >
-                Close
-              </button>
-            </div>
+              </div>
+            )}
           </div>
+        )}
+      </Modal>
+
+      {/* ── Modal: Discharge ── */}
+      <Modal
+        open={Boolean(dischargeTarget)}
+        onClose={closeDischarge}
+        title={`Discharge ${dischargeTarget?.patientName || ''}`}
+        subtitle={dischargeTarget ? [dischargeTarget.wardName, `bed ${dischargeTarget.bedNumber}`].filter(Boolean).join(', ') : ''}
+        footer={
+          <>
+            <button type="button" onClick={closeDischarge} disabled={discharging} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="button" onClick={confirmDischarge} disabled={discharging} className="btn btn-danger">
+              {discharging ? 'Discharging…' : 'Discharge'}
+            </button>
+          </>
+        }
+      >
+        <div>
+          <label htmlFor="discharge-notes" className="label">
+            Discharge summary
+          </label>
+          <textarea
+            id="discharge-notes"
+            rows={4}
+            autoFocus
+            value={dischargeNotes}
+            onChange={(e) => setDischargeNotes(e.target.value)}
+            placeholder="How the patient is at discharge, and the advice they go home with."
+            className="input resize-none"
+          />
         </div>
-      )}
+      </Modal>
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* Cross-Module Modal: Admit Patient to Ward */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showAdmitModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl animate-scaleUp max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <span className="p-2 bg-purple-50 text-purple-700 rounded-xl text-lg">🛏️</span>
-                <div>
-                  <h3 className="text-base font-extrabold text-gray-900">Admit Patient to Ward</h3>
-                  <p className="text-xs text-gray-500">Auto-assigns first available bed of chosen type</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowAdmitModal(false)}
-                className="text-gray-400 hover:text-gray-600 font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleAutoAdmitSubmit} className="mt-4 space-y-4">
-              {/* Patient Source Toggle */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                  Select Patient Source
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
+      <Modal
+        open={showAdmitModal}
+        onClose={() => setShowAdmitModal(false)}
+        title="Admit to a ward"
+        subtitle="The first free bed of the chosen ward type is assigned."
+        size="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setShowAdmitModal(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="admit-form" className="btn btn-primary">
+              Admit
+            </button>
+          </>
+        }
+      >
+        <form id="admit-form" onSubmit={handleAutoAdmitSubmit} className="space-y-4">
+          <div>
+            <p className="label">Choose the patient from</p>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Choose the patient from">
+              {[
+                { id: 'opd', label: `OPD queue (${opdWaitingTokens.length})` },
+                { id: 'registered', label: `Registered patients (${registeredPatients.length})` },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={admitForm.patient_source === opt.id}
+                  onClick={() => {
+                    if (opt.id === 'opd') {
                       const t = opdWaitingTokens?.[0];
                       setAdmitForm({
                         ...admitForm,
@@ -1479,18 +1294,7 @@ const BedManagementDashboard = () => {
                         patient_id: t?.patient || '',
                         diagnosis: t?.symptoms || admitForm.diagnosis,
                       });
-                    }}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
-                      admitForm.patient_source === 'opd'
-                        ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
-                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                    }`}
-                  >
-                    🎟️ Today's OPD Queue ({opdWaitingTokens.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
+                    } else {
                       const p = registeredPatients?.[0];
                       setAdmitForm({
                         ...admitForm,
@@ -1498,263 +1302,238 @@ const BedManagementDashboard = () => {
                         token_id: '',
                         patient_id: p?.id || '',
                       });
-                    }}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
-                      admitForm.patient_source === 'registered'
-                        ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
-                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                    }`}
-                  >
-                    👤 All Registered Patients ({registeredPatients.length})
-                  </button>
-                </div>
-              </div>
+                    }
+                  }}
+                  className={`seg ${admitForm.patient_source === opt.id ? 'seg-active' : ''}`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-              {/* Patient Selection Dropdown */}
-              {admitForm.patient_source === 'opd' ? (
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase">
-                    Select OPD Waiting Token *
-                  </label>
-                  {opdWaitingTokens.length === 0 ? (
-                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs mt-1">
-                      No active OPD waiting tokens today. Switch to "All Registered Patients" above.
-                    </div>
-                  ) : (
-                    <select
-                      value={admitForm.token_id}
-                      onChange={(e) => {
-                        const selTok = opdWaitingTokens.find((t) => t.id === Number(e.target.value));
-                        setAdmitForm({
-                          ...admitForm,
-                          token_id: e.target.value,
-                          patient_id: selTok?.patient || '',
-                          diagnosis: selTok?.symptoms || admitForm.diagnosis,
-                        });
-                      }}
-                      required
-                      className="mt-1 w-full px-3 py-2 text-xs rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
-                    >
-                      {opdWaitingTokens.map((tok) => (
-                        <option key={tok.id} value={tok.id}>
-                          {tok.token_code} — {tok.patient_name || 'Patient'} ({tok.priority.toUpperCase()})
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase">
-                    Select Patient *
-                  </label>
-                  <select
-                    value={admitForm.patient_id}
-                    onChange={(e) => setAdmitForm({ ...admitForm, patient_id: e.target.value })}
-                    required
-                    className="mt-1 w-full px-3 py-2 text-xs rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
-                  >
-                    {registeredPatients.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.patient_id} — {p.user?.first_name} {p.user?.last_name || ''} ({p.blood_group})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Ward Type Selection */}
+          {admitForm.patient_source === 'opd' ? (
+            opdWaitingTokens.length === 0 ? (
+              <p className="alert alert-warning">No one is waiting in the OPD queue today. Choose a registered patient instead.</p>
+            ) : (
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase">
-                  Target Ward Type *
+                <label htmlFor="admit-token" className="label">
+                  OPD token
                 </label>
                 <select
-                  value={admitForm.ward_type}
-                  onChange={(e) => setAdmitForm({ ...admitForm, ward_type: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 text-xs rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white font-semibold"
+                  id="admit-token"
+                  required
+                  value={admitForm.token_id}
+                  onChange={(e) => {
+                    const selTok = opdWaitingTokens.find((t) => t.id === Number(e.target.value));
+                    setAdmitForm({
+                      ...admitForm,
+                      token_id: e.target.value,
+                      patient_id: selTok?.patient || '',
+                      diagnosis: selTok?.symptoms || admitForm.diagnosis,
+                    });
+                  }}
+                  className="input"
                 >
-                  <option value="general">🏥 General Ward</option>
-                  <option value="icu">🚨 Intensive Care Unit (ICU)</option>
-                  <option value="private">⭐ Private Deluxe Room</option>
-                  <option value="emergency">🚑 Emergency Casualty Ward</option>
-                </select>
-              </div>
-
-              {/* Attending Doctor */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase">
-                  Attending Physician
-                </label>
-                <select
-                  value={admitForm.attending_doctor_id}
-                  onChange={(e) => setAdmitForm({ ...admitForm, attending_doctor_id: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 text-xs rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
-                >
-                  <option value="">-- Assign Later / On-Duty Staff --</option>
-                  {availableDoctors.map((doc) => (
-                    <option key={doc.id} value={doc.id}>
-                      Dr. {doc.name || doc.user?.username} ({doc.department_name})
+                  {opdWaitingTokens.map((tok) => (
+                    <option key={tok.id} value={tok.id}>
+                      {tok.token_code} · {tok.patient_name || 'Patient'} · {humanize(tok.priority)}
                     </option>
                   ))}
                 </select>
               </div>
+            )
+          ) : (
+            <div>
+              <label htmlFor="admit-patient" className="label">
+                Patient
+              </label>
+              <select
+                id="admit-patient"
+                required
+                value={admitForm.patient_id}
+                onChange={(e) => setAdmitForm({ ...admitForm, patient_id: e.target.value })}
+                className="input"
+              >
+                <option value="">Choose a patient</option>
+                {registeredPatients.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.user?.first_name} {p.user?.last_name || ''} · {p.patient_id}
+                    {p.blood_group ? ` · ${p.blood_group}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
-              {/* Clinical Diagnosis / Admission Reason */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase">
-                  Admission Diagnosis / Clinical Reason
-                </label>
-                <textarea
-                  rows="2"
-                  value={admitForm.diagnosis}
-                  onChange={(e) => setAdmitForm({ ...admitForm, diagnosis: e.target.value })}
-                  placeholder="e.g. Inpatient Observation, Post-surgical Recovery, Acute Care"
-                  className="mt-1 w-full px-3 py-2 text-xs rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-purple-500"
-                ></textarea>
-              </div>
-
-              <div className="pt-3 border-t border-gray-100 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAdmitModal(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white shadow-sm transition"
-                >
-                  🛏️ Auto-Assign Bed & Admit
-                </button>
-              </div>
-            </form>
+          <div>
+            <label htmlFor="admit-ward-type" className="label">
+              Ward type
+            </label>
+            <select
+              id="admit-ward-type"
+              value={admitForm.ward_type}
+              onChange={(e) => setAdmitForm({ ...admitForm, ward_type: e.target.value })}
+              className="input"
+            >
+              <option value="general">General ward</option>
+              <option value="icu">Intensive care (ICU)</option>
+              <option value="private">Private room</option>
+              <option value="emergency">Emergency ward</option>
+            </select>
           </div>
-        </div>
-      )}
+
+          <div>
+            <label htmlFor="admit-doctor" className="label">
+              Attending doctor
+            </label>
+            <select
+              id="admit-doctor"
+              value={admitForm.attending_doctor_id}
+              onChange={(e) => setAdmitForm({ ...admitForm, attending_doctor_id: e.target.value })}
+              className="input"
+            >
+              <option value="">Assign later</option>
+              {availableDoctors.map((doc) => {
+                // Most doctor names on record already start with "Dr."
+                const name = doc.doctor_name || doc.name || doc.user?.username || '';
+                return (
+                  <option key={doc.id} value={doc.id}>
+                    {/^dr\.?\s/i.test(name) ? '' : 'Dr. '}
+                    {name}
+                    {doc.department_name ? ` · ${doc.department_name}` : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="admit-reason" className="label">
+              Reason for admission
+            </label>
+            <textarea
+              id="admit-reason"
+              rows={3}
+              value={admitForm.diagnosis}
+              onChange={(e) => setAdmitForm({ ...admitForm, diagnosis: e.target.value })}
+              placeholder="What the patient is being kept in for"
+              className="input resize-none"
+            />
+          </div>
+        </form>
+      </Modal>
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* Cross-Module Modal: Quick Blood Request for Inpatient */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showBloodModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl animate-scaleUp">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <span className="p-2 bg-rose-50 text-rose-700 rounded-xl text-lg">🩸</span>
-                <div>
-                  <h3 className="text-base font-extrabold text-gray-900">Request Blood for Inpatient</h3>
-                  <p className="text-xs text-gray-500">Links directly to Blood Bank Module</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowBloodModal(false)}
-                className="text-gray-400 hover:text-gray-600 font-bold"
+      <Modal
+        open={showBloodModal}
+        onClose={() => setShowBloodModal(false)}
+        title="Request blood"
+        subtitle={bloodForm.patient_name ? `For ${bloodForm.patient_name}` : null}
+        footer={
+          <>
+            <button type="button" onClick={() => setShowBloodModal(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="blood-form" className="btn btn-primary">
+              Send request
+            </button>
+          </>
+        }
+      >
+        <form id="blood-form" onSubmit={handleBloodSubmit} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="blood-group" className="label">
+                Blood group
+              </label>
+              <select
+                id="blood-group"
+                required
+                value={bloodForm.blood_group}
+                onChange={(e) => setBloodForm({ ...bloodForm, blood_group: e.target.value })}
+                className="input font-mono font-medium"
               >
-                ✕
-              </button>
+                <option value="">Choose</option>
+                {BLOOD_GROUPS.map((bg) => (
+                  <option key={bg} value={bg}>
+                    {bg}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <form onSubmit={handleBloodSubmit} className="mt-4 space-y-4 text-xs">
-              <div>
-                <label className="block font-bold text-gray-700 uppercase">Patient Name</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={bloodForm.patient_name}
-                  className="mt-1 w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-gray-800 font-bold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-gray-700 uppercase">Blood Group *</label>
-                  <select
-                    value={bloodForm.blood_group}
-                    onChange={(e) => setBloodForm({ ...bloodForm, blood_group: e.target.value })}
-                    className="mt-1 w-full px-3 py-2 rounded-xl border border-gray-300 font-bold text-red-600 bg-white"
-                  >
-                    {['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map((bg) => (
-                      <option key={bg} value={bg}>
-                        {bg}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-gray-700 uppercase">Units Required *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
-                    value={bloodForm.units_required}
-                    onChange={(e) => setBloodForm({ ...bloodForm, units_required: Number(e.target.value) })}
-                    className="mt-1 w-full px-3 py-2 rounded-xl border border-gray-300 font-bold"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-gray-700 uppercase">Urgency *</label>
-                  <select
-                    value={bloodForm.priority}
-                    onChange={(e) => setBloodForm({ ...bloodForm, priority: e.target.value })}
-                    className="mt-1 w-full px-3 py-2 rounded-xl border border-gray-300 font-bold bg-white"
-                  >
-                    <option value="normal">Normal (Within 24h)</option>
-                    <option value="urgent">Urgent (Within 4h)</option>
-                    <option value="emergency">🚨 Emergency (Immediate)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-gray-700 uppercase">Ward / Bed Location</label>
-                  <input
-                    type="text"
-                    value={bloodForm.hospital_ward}
-                    onChange={(e) => setBloodForm({ ...bloodForm, hospital_ward: e.target.value })}
-                    className="mt-1 w-full px-3 py-2 rounded-xl border border-gray-300 font-medium"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-gray-700 uppercase">Clinical Purpose</label>
-                <select
-                  value={bloodForm.purpose}
-                  onChange={(e) => setBloodForm({ ...bloodForm, purpose: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 rounded-xl border border-gray-300 bg-white"
-                >
-                  <option value="surgery">Surgical Procedure</option>
-                  <option value="accident">Accident / Trauma / Emergency</option>
-                  <option value="anemia">Severe Anemia</option>
-                  <option value="thalassemia">Thalassemia</option>
-                  <option value="maternity">Maternity / Delivery</option>
-                  <option value="other">Other Medical Condition</option>
-                </select>
-              </div>
-
-              <div className="pt-3 border-t border-gray-100 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowBloodModal(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition"
-                >
-                  🩸 Dispatch Blood Request
-                </button>
-              </div>
-            </form>
+            <div>
+              <label htmlFor="blood-units" className="label">
+                Units
+              </label>
+              <input
+                id="blood-units"
+                type="number"
+                min="1"
+                max="10"
+                required
+                value={bloodForm.units_required}
+                onChange={(e) => setBloodForm({ ...bloodForm, units_required: Number(e.target.value) })}
+                className="input font-mono"
+              />
+            </div>
           </div>
-        </div>
-      )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="blood-urgency" className="label">
+                Urgency
+              </label>
+              <select
+                id="blood-urgency"
+                value={bloodForm.priority}
+                onChange={(e) => setBloodForm({ ...bloodForm, priority: e.target.value })}
+                className="input"
+              >
+                {URGENCY.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="blood-place" className="label">
+                Ward or bed
+              </label>
+              <input
+                id="blood-place"
+                type="text"
+                value={bloodForm.hospital_ward}
+                onChange={(e) => setBloodForm({ ...bloodForm, hospital_ward: e.target.value })}
+                className="input"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="blood-purpose" className="label">
+              Purpose
+            </label>
+            <select
+              id="blood-purpose"
+              value={bloodForm.purpose}
+              onChange={(e) => setBloodForm({ ...bloodForm, purpose: e.target.value })}
+              className="input"
+            >
+              {PURPOSES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </form>
+      </Modal>
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* Cross-Module Modal: Unified Patient Medical Journey */}
@@ -1763,6 +1542,19 @@ const BedManagementDashboard = () => {
         isOpen={journeyModalOpen}
         onClose={() => setJourneyModalOpen(false)}
         patientId={journeyPatientId}
+      />
+      <ConfirmDialog
+        open={Boolean(bedDeleteTarget)}
+        title={`Delete bed ${bedDeleteTarget?.bed_number || ''}?`}
+        message="Its status and equipment record are removed with it."
+        confirmLabel="Delete bed"
+        danger
+        onCancel={() => setBedDeleteTarget(null)}
+        onConfirm={() => {
+          const target = bedDeleteTarget;
+          setBedDeleteTarget(null);
+          if (target) handleDeleteBed(target.id, target.bed_number);
+        }}
       />
     </div>
   );

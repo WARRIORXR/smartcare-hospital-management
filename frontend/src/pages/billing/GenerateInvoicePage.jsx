@@ -1,30 +1,39 @@
 /**
  * src/pages/billing/GenerateInvoicePage.jsx
  * -----------------------------------------
- * Dedicated Staff Page for Itemized OPD & Ward Invoice Generation (/billing/new),
- * aligned with Paper Screen 25 (Generate Itemized Billing Invoice).
+ * Staff page for creating an itemized invoice (/billing/new). The consultation
+ * fee of the selected OPD token and any ward charges are added on the server;
+ * staff add the remaining items here and see an estimate before saving.
  */
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Plus, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import clinicalService from '../../services/clinicalService';
 import hospitalService from '../../services/hospitalService';
 import opdService from '../../services/opdService';
+import PageLoader from '../../components/common/PageLoader';
+import { useToast } from '../../context/ToastContext';
+import { apiErrorMessage } from '../../services/api';
+import { formatMoney } from '../../utils/format';
 
 const EMPTY_ITEM = () => ({ description: '', category: 'lab_test', quantity: 1, unit_price: '' });
 
 const CATEGORY_OPTIONS = [
-  { value: 'lab_test', label: 'Lab / Diagnostic' },
-  { value: 'medication', label: 'Pharmacy / Medication' },
-  { value: 'opd_fee', label: 'OPD Procedure' },
-  { value: 'ward_charge', label: 'Ward / Bed Fee' },
-  { value: 'blood_bank', label: 'Blood Bank Unit' },
-  { value: 'other', label: 'Other Charge' },
+  { value: 'lab_test', label: 'Lab test' },
+  { value: 'medication', label: 'Pharmacy' },
+  { value: 'opd_fee', label: 'OPD procedure' },
+  { value: 'ward_charge', label: 'Ward charge' },
+  { value: 'blood_bank', label: 'Blood bank' },
+  { value: 'other', label: 'Other' },
 ];
+
+const ITEM_GRID = 'grid grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1.6fr)_150px_64px_116px_32px]';
 
 const GenerateInvoicePage = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const submittingRef = useRef(false);
@@ -82,7 +91,7 @@ const GenerateInvoicePage = () => {
     };
   }, [isBillingStaff, urlPatientId, urlTokenId]);
 
-  if (authLoading) return <div className="p-8 text-center text-muted text-sm">Checking authorization...</div>;
+  if (authLoading) return <PageLoader />;
   if (!isBillingStaff) return <Navigate to="/billing" replace />;
 
   const handleItemChange = (idx, field, value) => {
@@ -98,15 +107,15 @@ const GenerateInvoicePage = () => {
   const selectedToken = tokens.find((t) => String(t.id) === String(formData.token_id));
   const linkedDoctor = selectedToken ? doctors.find((d) => String(d.id) === String(selectedToken.doctor)) : null;
 
-  const estimatedOpdFee = selectedToken
-    ? Math.max(500, Number(linkedDoctor?.consultation_fee || 500))
-    : 0;
+  // The consultation fee is known only when the token's doctor is in the list.
+  const doctorFee = Number(linkedDoctor?.consultation_fee);
+  const consultationFee =
+    selectedToken && linkedDoctor && Number.isFinite(doctorFee) && doctorFee > 0 ? doctorFee : null;
 
   const validItems = extraItems.filter((it) => it.description.trim() && Number(it.unit_price) > 0);
   const extraSubtotal = validItems.reduce((sum, it) => sum + Number(it.quantity || 1) * Number(it.unit_price || 0), 0);
   const discountVal = Math.max(0, Number(formData.discount_amount || 0));
-  const estimatedSubtotal = estimatedOpdFee + extraSubtotal;
-  const estimatedTotal = Math.max(0, estimatedSubtotal - discountVal);
+  const estimatedTotal = Math.max(0, (consultationFee || 0) + extraSubtotal - discountVal);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -114,7 +123,7 @@ const GenerateInvoicePage = () => {
     setError('');
 
     if (!formData.patient_id && !formData.token_id) {
-      setError('Select either an OPD token or a patient profile to bill.');
+      setError('Choose a patient or an OPD token.');
       return;
     }
 
@@ -133,70 +142,59 @@ const GenerateInvoicePage = () => {
           unit_price: parseFloat(it.unit_price),
         })),
       });
+      showToast('Invoice created.', 'success');
       navigate('/billing');
     } catch (err) {
-      setError(err.response?.data?.detail || err.response?.data?.error || 'Failed to generate invoice.');
+      setError(apiErrorMessage(err, 'Could not create the invoice.'));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
+  const patientLabel = selectedPatient
+    ? `${selectedPatient.user?.first_name || ''} ${selectedPatient.user?.last_name || ''}`.trim()
+    : '';
+
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header Strip */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-hairline">
-        <div className="space-y-1">
-          <span className="editorial-eyebrow">Financial Counter · Create Itemized Bill</span>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">
-            Generate Hospital Invoice &amp; Receipt
-          </h1>
-          <p className="text-xs sm:text-sm text-muted">
-            Automatically includes OPD consultation &amp; active inpatient ward stay fees alongside custom procedures.
+    <div className="page space-y-6 py-8">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">New invoice</h1>
+          <p className="page-desc">
+            The consultation fee of the OPD token and any ward charges are added automatically. Add the other items below.
           </p>
         </div>
 
-        <button type="button" onClick={() => navigate('/billing')} className="editorial-btn-secondary shrink-0">
-          ← Back to Invoices
-        </button>
+        <div className="page-actions">
+          <button type="button" onClick={() => navigate('/billing')} className="btn btn-secondary">
+            Back to invoices
+          </button>
+        </div>
       </div>
 
-      {error && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 border-l-4 border-l-clinical-danger text-xs font-semibold text-clinical-danger">
-          {error}
-        </div>
-      )}
-
       {loading ? (
-        <div className="py-20 flex justify-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cobalt" />
-        </div>
+        <PageLoader label="Preparing the invoice" />
       ) : (
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-6 items-start">
-          {/* Left Form Column */}
-          <div className="space-y-5">
-            <div className="bg-canvas rounded-2xl border border-hairline p-6 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-base font-bold text-ink">
-                  1. Patient &amp; OPD / Ward Encounter Link
-                </h2>
-                {urlPatientId && (
-                  <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-cobalt-tint text-cobalt uppercase">
-                    Encounter Locked
-                  </span>
-                )}
-              </div>
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="space-y-6">
+            {/* Patient, token, discount and note */}
+            <div className="card space-y-4 p-5">
+              <h2 className="text-sm font-semibold text-ink">Patient and token</h2>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">Select Patient *</label>
+                  <label htmlFor="inv-patient" className="label">
+                    Patient
+                  </label>
                   <select
+                    id="inv-patient"
                     required={!formData.token_id}
                     value={formData.patient_id}
                     onChange={(e) => setFormData({ ...formData, patient_id: e.target.value })}
-                    className="editorial-input font-semibold"
+                    className="input"
                   >
-                    <option value="">Select Patient</option>
+                    <option value="">Choose a patient</option>
                     {patients.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.user?.first_name} {p.user?.last_name} ({p.patient_id})
@@ -206,10 +204,11 @@ const GenerateInvoicePage = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">
-                    Linked OPD Token (Auto-Bills Consultation)
+                  <label htmlFor="inv-token" className="label">
+                    OPD token
                   </label>
                   <select
+                    id="inv-token"
                     value={formData.token_id}
                     onChange={(e) => {
                       const chosenToken = tokens.find((t) => String(t.id) === e.target.value);
@@ -219,80 +218,83 @@ const GenerateInvoicePage = () => {
                         patient_id: chosenToken?.patient ? String(chosenToken.patient) : formData.patient_id,
                       });
                     }}
-                    className="editorial-input"
+                    className="input"
                   >
-                    <option value="">-- Optional OPD Token --</option>
+                    <option value="">No token</option>
                     {tokens.map((tok) => (
                       <option key={tok.id} value={tok.id}>
-                        {tok.token_code} — {tok.patient_name} ({tok.doctor_name})
+                        {tok.token_code} · {tok.patient_name} · {tok.doctor_name}
                       </option>
                     ))}
                   </select>
+                  <p className="field-hint">Selecting a token adds its consultation fee.</p>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">Discount Amount (INR)</label>
+                  <label htmlFor="inv-discount" className="label">
+                    Discount
+                  </label>
                   <input
+                    id="inv-discount"
                     type="number"
                     min="0"
                     step="0.01"
                     value={formData.discount_amount}
                     onChange={(e) => setFormData({ ...formData, discount_amount: e.target.value })}
-                    className="editorial-input font-mono"
+                    className="input font-mono"
                   />
                 </div>
+
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">Billing Remarks / Notes</label>
+                  <label htmlFor="inv-notes" className="label">
+                    Note on the invoice <span className="font-normal text-faint">(optional)</span>
+                  </label>
                   <input
+                    id="inv-notes"
                     type="text"
-                    placeholder="e.g. Cardiology diagnostics + Ward observation"
+                    placeholder="What the charges cover"
                     value={formData.notes}
                     onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                    className="editorial-input"
+                    className="input"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Procedures, Labs & Medication Line Items */}
-            <div className="bg-canvas rounded-2xl border border-hairline p-6 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-base font-bold text-ink">
-                    2. Procedures, Labs &amp; Medication Line Items
-                  </h2>
-                  <p className="text-[11px] text-muted mt-0.5">
-                    Add itemized diagnostic scans, ECG panels, pharmacy meds, or blood bank charges.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={addItemRow}
-                  className="px-3 py-1.5 rounded-lg border border-hairline bg-surface hover:bg-cobalt-tint text-cobalt text-xs font-semibold transition cursor-pointer shrink-0"
-                >
-                  + Add Line Item
+            {/* Line items */}
+            <div className="card space-y-4 p-5">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold text-ink">Items</h2>
+                <button type="button" onClick={addItemRow} className="btn btn-secondary btn-sm">
+                  <Plus size={16} strokeWidth={1.5} />
+                  Add an item
                 </button>
               </div>
 
-              <div className="space-y-2.5">
+              <div className={`${ITEM_GRID} text-xs font-medium text-muted`}>
+                <span>Item</span>
+                <span>Category</span>
+                <span>Qty</span>
+                <span>Unit price</span>
+                <span className="sr-only">Remove</span>
+              </div>
+
+              <div className="space-y-3">
                 {extraItems.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-1 sm:grid-cols-[1.5fr_150px_68px_108px_auto] gap-2.5 p-3 rounded-xl bg-surface border border-hairline items-center"
-                  >
+                  <div key={idx} className={ITEM_GRID}>
                     <input
                       type="text"
-                      placeholder="Service description (e.g. 12-Lead ECG)"
+                      aria-label="Item"
+                      placeholder="12-lead ECG"
                       value={item.description}
                       onChange={(e) => handleItemChange(idx, 'description', e.target.value)}
-                      className="editorial-input py-2 px-3 text-xs"
+                      className="input"
                     />
                     <select
+                      aria-label="Category"
                       value={item.category}
                       onChange={(e) => handleItemChange(idx, 'category', e.target.value)}
-                      className="editorial-input h-[38px] text-xs leading-[36px] py-0"
+                      className="input"
                     >
                       {CATEGORY_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -302,28 +304,29 @@ const GenerateInvoicePage = () => {
                     </select>
                     <input
                       type="number"
+                      aria-label="Quantity"
                       min="1"
-                      placeholder="Qty"
                       value={item.quantity}
                       onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
-                      className="editorial-input py-2 px-2.5 text-xs font-mono text-center"
+                      className="input px-2 text-center font-mono"
                     />
                     <input
                       type="number"
+                      aria-label="Unit price"
                       min="0"
                       step="0.01"
-                      placeholder="Unit Price ₹"
+                      placeholder="0.00"
                       value={item.unit_price}
                       onChange={(e) => handleItemChange(idx, 'unit_price', e.target.value)}
-                      className="editorial-input py-2 px-2.5 text-xs font-mono font-semibold"
+                      className="input px-2 font-mono"
                     />
                     <button
                       type="button"
+                      aria-label="Remove item"
                       onClick={() => removeItemRow(idx)}
-                      aria-label="Remove line item"
-                      className="px-2.5 py-2 rounded-lg text-xs font-bold text-clinical-danger hover:bg-rose-50 transition cursor-pointer"
+                      className="cursor-pointer rounded-md p-2 text-faint transition-colors hover:bg-raised hover:text-danger"
                     >
-                      ✕
+                      <X size={16} strokeWidth={1.5} />
                     </button>
                   </div>
                 ))}
@@ -331,59 +334,70 @@ const GenerateInvoicePage = () => {
             </div>
           </div>
 
-          {/* Right Live Billing Preview Sidebar */}
-          <aside className="bg-surface rounded-2xl border border-hairline p-6 space-y-4 lg:sticky lg:top-24">
-            <div className="flex items-center justify-between">
-              <span className="editorial-eyebrow">Live Billing Preview</span>
-              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-clinical-success">
-                PDF READY
-              </span>
-            </div>
-
-            <div className="bg-canvas rounded-xl border border-hairline p-3.5 space-y-1">
-              <div className="font-display text-sm font-bold text-ink">
-                {selectedPatient
-                  ? `${selectedPatient.user?.first_name || ''} ${selectedPatient.user?.last_name || ''} • ${selectedPatient.patient_id}`
-                  : 'Select a Patient'}
-              </div>
-              <div className="text-xs text-muted">
-                {selectedToken
-                  ? `OPD Token ${selectedToken.token_code} • ${selectedToken.doctor_name}`
-                  : 'Standalone / Ward Invoice (No OPD Token Selected)'}
-              </div>
-            </div>
-
-            <div className="space-y-2.5 pb-3 border-b border-hairline text-xs">
-              <div className="flex justify-between">
-                <span className="text-muted">OPD Consultation (Auto)</span>
-                <span className="font-mono font-semibold text-ink">
-                  {selectedToken ? `₹${estimatedOpdFee.toFixed(2)}` : 'Auto on backend'}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">Custom Procedures ({validItems.length} items)</span>
-                <span className="font-mono font-semibold text-ink">₹{extraSubtotal.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">Discount Applied</span>
-                <span className="font-mono font-semibold text-clinical-success">- ₹{discountVal.toFixed(2)}</span>
-              </div>
-              <p className="text-[11px] text-muted pt-1">
-                Active inpatient ward stay charges (if admitted) are merged cleanly at generation time.
+          {/* Estimate */}
+          <aside className="card space-y-4 p-5 lg:sticky lg:top-24">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">Estimate</h2>
+              <p className="mt-0.5 text-[13px] leading-[18px] text-muted">
+                The final total is set when the invoice is created.
               </p>
             </div>
 
-            <div className="flex items-baseline justify-between">
-              <span className="font-display text-sm font-bold text-ink">Estimated Payable</span>
-              <span className="font-mono text-2xl font-bold text-cobalt">₹{estimatedTotal.toFixed(2)}</span>
+            <div className="raised-box p-3.5">
+              <p className="text-sm font-medium text-ink">{patientLabel || 'No patient selected'}</p>
+              <p className="mt-0.5 text-[13px] text-muted">
+                {selectedPatient ? selectedPatient.patient_id : ''}
+                {selectedToken ? ` · token ${selectedToken.token_code} · ${selectedToken.doctor_name}` : ''}
+              </p>
             </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full editorial-btn-primary py-3 text-sm"
-            >
-              {submitting ? 'Generating Official Invoice...' : 'Generate Invoice & PDF Receipt →'}
+            <ul className="space-y-2 text-[13px]">
+              {selectedToken && (
+                <li className="flex items-baseline justify-between gap-4">
+                  <span className="text-ink">Consultation</span>
+                  <span className="shrink-0 text-ink">
+                    {consultationFee !== null ? formatMoney(consultationFee) : 'From the token'}
+                  </span>
+                </li>
+              )}
+              {validItems.map((it, idx) => (
+                <li key={idx} className="flex items-baseline justify-between gap-4">
+                  <span className="text-ink">
+                    {it.description.trim()}
+                    {Number(it.quantity) > 1 && <span className="text-muted"> × {it.quantity}</span>}
+                  </span>
+                  <span className="shrink-0 text-ink">
+                    {formatMoney(Number(it.quantity || 1) * Number(it.unit_price || 0))}
+                  </span>
+                </li>
+              ))}
+              {!selectedToken && validItems.length === 0 && (
+                <li className="text-muted">Nothing to charge yet. Add an item or choose a token.</li>
+              )}
+            </ul>
+
+            {discountVal > 0 && (
+              <div className="flex items-baseline justify-between gap-4 text-[13px]">
+                <span className="text-muted">Discount</span>
+                <span className="text-muted">− {formatMoney(discountVal)}</span>
+              </div>
+            )}
+
+            <div className="flex items-baseline justify-between gap-4 border-t border-hairline pt-3">
+              <span className="text-sm font-medium text-ink">Estimated total</span>
+              <span className="text-2xl leading-8 font-semibold text-ink">{formatMoney(estimatedTotal)}</span>
+            </div>
+
+            <p className="field-hint">Ward charges for an admitted patient are added when the invoice is created.</p>
+
+            {error && (
+              <p role="alert" className="field-error">
+                {error}
+              </p>
+            )}
+
+            <button type="submit" disabled={submitting} className="btn btn-primary w-full">
+              {submitting ? 'Creating…' : 'Create invoice'}
             </button>
           </aside>
         </form>

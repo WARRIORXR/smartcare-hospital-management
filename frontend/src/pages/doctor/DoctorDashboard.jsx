@@ -1,29 +1,38 @@
 /**
  * src/pages/doctor/DoctorDashboard.jsx
  * ------------------------------------
- * Interactive Unified Consultation Dashboard for Doctors.
- *
- * Connects all 5 hospital modules in one seamless workflow:
- *  - Module 1: OPD Consultation & Live 5s Token Queue + Duty / Leave Controls
- *  - Module 2: Inpatient Bed Admission (Auto-Assigns Bed) & Discharge
- *  - Module 3: Blood Bank Unit Request & Donor Matching
- *  - Module 4: Prescriptions, Visit Notes & Lab Records Shortcut
- *  - Unified Patient Journey Timeline Modal (Modules 1-5)
+ * The doctor's OPD queue: the patient in the room and the patients waiting,
+ * refreshed every 5 seconds while the tab is visible. From here a doctor
+ * completes or skips a token, sets duty and leave, admits a patient to a
+ * ward, requests blood, and opens a patient's care journey.
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useLanguage } from '../../context/LanguageContext';
 import opdService from '../../services/opdService';
 import bedService from '../../services/bedService';
 import bloodBankService from '../../services/bloodBankService';
 import hospitalService from '../../services/hospitalService';
+import Modal from '../../components/common/Modal';
 import PatientJourneyModal from '../../components/common/PatientJourneyModal';
+import PageLoader from '../../components/common/PageLoader';
+import { usePolling } from '../../hooks/usePolling';
+import { BLOOD_GROUPS, PURPOSES, URGENCY } from '../../utils/blood';
+import { CircleAlert, CircleCheck, Phone, RefreshCw, Siren, X } from 'lucide-react';
+import { formatDate, formatDateTime, toDateInput } from '../../utils/format';
+import { apiErrorMessage } from '../../services/api';
+
+// The same four ward types the ward beds page offers
+const WARD_TYPES = [
+  { id: 'general', label: 'General ward' },
+  { id: 'icu', label: 'Intensive care (ICU)' },
+  { id: 'private', label: 'Private room' },
+  { id: 'emergency', label: 'Emergency ward' },
+];
 
 const DoctorDashboard = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
-  const { t } = useLanguage();
   const navigate = useNavigate();
 
   // Queue Data
@@ -33,14 +42,16 @@ const DoctorDashboard = () => {
   const [togglingDuty, setTogglingDuty] = useState(false);
   const actionRef = useRef(false);
   const [alert, setAlert] = useState({ type: '', message: '' });
+  // Shown inside the open dialog, where a page-level alert would sit behind it
+  const [dialogError, setDialogError] = useState('');
   const [activeTab, setActiveTab] = useState('waiting'); // 'waiting' | 'completed' | 'skipped' | 'admitted'
 
   // Availability & Leaves State
   const [leaves, setLeaves] = useState([]);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [leaveForm, setLeaveForm] = useState({
-    start_date: new Date().toISOString().split('T')[0],
-    end_date: new Date().toISOString().split('T')[0],
+    start_date: toDateInput(),
+    end_date: toDateInput(),
     reason: '',
   });
 
@@ -127,18 +138,22 @@ const DoctorDashboard = () => {
     if (!isAuthenticated || !user || user.role !== 'doctor') return;
     loadQueue();
     loadHospitalData();
+  }, [isAuthenticated, user, loadQueue, loadHospitalData]);
 
-    // Auto-refresh live queue and hospital state every 5 seconds
-    const interval = setInterval(() => {
+  // Live queue and hospital state every 5 seconds, while the tab is visible
+  const isDoctor = Boolean(isAuthenticated && user && user.role === 'doctor');
+  usePolling(
+    () => {
       loadQueue(true);
       loadHospitalData();
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [isAuthenticated, user, loadQueue, loadHospitalData]);
+    },
+    5000,
+    isDoctor
+  );
 
   // Defensive Guard: Only Doctors can access Doctor Queue Dashboard
   if (authLoading) {
-    return <div className="p-8 text-center text-gray-500">Checking authorization...</div>;
+    return <PageLoader />;
   }
   if (!isAuthenticated || !user || user.role !== 'doctor') {
     return <Navigate to="/dashboard" replace />;
@@ -155,7 +170,7 @@ const DoctorDashboard = () => {
       showAlert('success', res.message || `Duty status updated to ${nextStatus ? 'On Duty' : 'Off Duty'}.`);
       await loadQueue(true);
     } catch (err) {
-      showAlert('error', err.response?.data?.detail || 'Could not toggle availability status.');
+      showAlert('error', apiErrorMessage(err, 'Could not change the duty status.'));
     } finally {
       setTogglingDuty(false);
       actionRef.current = false;
@@ -168,16 +183,18 @@ const DoctorDashboard = () => {
     actionRef.current = true;
     try {
       setActionLoading(true);
+      setDialogError('');
       await hospitalService.createLeave(leaveForm);
       showAlert('success', `Leave scheduled (${leaveForm.start_date} to ${leaveForm.end_date}).`);
       setLeaveForm({
-        start_date: new Date().toISOString().split('T')[0],
-        end_date: new Date().toISOString().split('T')[0],
+        start_date: toDateInput(),
+        end_date: toDateInput(),
         reason: '',
       });
       await loadHospitalData();
+      setShowLeaveModal(false);
     } catch (err) {
-      showAlert('error', err.response?.data?.detail || err.response?.data?.non_field_errors?.[0] || 'Failed to schedule leave.');
+      setDialogError(apiErrorMessage(err, 'Could not record the leave.'));
     } finally {
       setActionLoading(false);
       actionRef.current = false;
@@ -190,7 +207,7 @@ const DoctorDashboard = () => {
       showAlert('success', 'Leave cancelled.');
       await loadHospitalData();
     } catch (err) {
-      showAlert('error', err.response?.data?.detail || 'Failed to cancel leave.');
+      showAlert('error', apiErrorMessage(err, 'Could not cancel the leave.'));
     }
   };
 
@@ -207,7 +224,7 @@ const DoctorDashboard = () => {
       await loadQueue(true);
     } catch (err) {
       console.error(err);
-      showAlert('error', err.response?.data?.detail || 'Failed to call next patient.');
+      showAlert('error', apiErrorMessage(err, 'Could not call the next patient.'));
     } finally {
       setActionLoading(false);
       actionRef.current = false;
@@ -225,7 +242,7 @@ const DoctorDashboard = () => {
       await loadQueue(true);
     } catch (err) {
       console.error(err);
-      showAlert('error', err.response?.data?.detail || 'Failed to complete visit.');
+      showAlert('error', apiErrorMessage(err, 'Could not complete the consultation.'));
     } finally {
       setActionLoading(false);
       actionRef.current = false;
@@ -243,7 +260,7 @@ const DoctorDashboard = () => {
       await loadQueue(true);
     } catch (err) {
       console.error(err);
-      showAlert('error', err.response?.data?.detail || 'Failed to skip patient.');
+      showAlert('error', apiErrorMessage(err, 'Could not skip the patient.'));
     } finally {
       setActionLoading(false);
       actionRef.current = false;
@@ -252,10 +269,11 @@ const DoctorDashboard = () => {
 
   // ─── 1. ADMIT PATIENT (BED MODULE) ───
   const handleOpenAdmitModal = (token) => {
+    setDialogError('');
     setPatientToAdmit(token);
     setAdmitForm({
       ward_type: 'general',
-      diagnosis: token?.symptoms ? `Admitted for observation: ${token.symptoms}` : '',
+      diagnosis: token?.symptoms || '',
     });
     setShowAdmitModal(true);
   };
@@ -263,7 +281,11 @@ const DoctorDashboard = () => {
   const handleConfirmAutoAdmit = async (e) => {
     e.preventDefault();
     if (!admitForm.diagnosis.trim()) {
-      alert('Please enter a clinical diagnosis or reason for admission.');
+      setDialogError('Enter the reason for admission.');
+      return;
+    }
+    if (bedOverview?.ward_types?.[admitForm.ward_type]?.available === 0) {
+      setDialogError('No bed of that type is free. Choose another ward type.');
       return;
     }
 
@@ -277,7 +299,7 @@ const DoctorDashboard = () => {
       };
 
       const res = await bedService.autoAdmitPatient(payload);
-      showAlert('success', `🎉 ${res.message || 'Patient admitted successfully!'}`);
+      showAlert('success', res.message || 'Patient admitted.');
 
       setShowAdmitModal(false);
       setPatientToAdmit(null);
@@ -285,10 +307,7 @@ const DoctorDashboard = () => {
       await loadHospitalData();
     } catch (err) {
       console.error('Failed to auto-admit patient:', err);
-      showAlert(
-        'error',
-        err.response?.data?.error || 'Failed to admit patient. No available bed found.'
-      );
+      setDialogError(apiErrorMessage(err, 'Could not admit the patient.'));
     } finally {
       setActionLoading(false);
     }
@@ -296,8 +315,9 @@ const DoctorDashboard = () => {
 
   // ─── 2. DISCHARGE PATIENT (BED MODULE) ───
   const handleOpenDischargeModal = (admission) => {
+    setDialogError('');
     setAdmissionToDischarge(admission);
-    setDischargeNotes('Patient recovered and cleared for discharge.');
+    setDischargeNotes('');
     setShowDischargeModal(true);
   };
 
@@ -307,7 +327,7 @@ const DoctorDashboard = () => {
       setActionLoading(true);
       const res = await bedService.dischargePatient(admissionToDischarge.id, dischargeNotes);
 
-      showAlert('success', `✅ ${res.message || 'Patient discharged. Bed is now Available again!'}`);
+      showAlert('success', res.message || 'Patient discharged. The bed is free again.');
 
       setShowDischargeModal(false);
       setAdmissionToDischarge(null);
@@ -315,7 +335,7 @@ const DoctorDashboard = () => {
       await loadQueue(true);
     } catch (err) {
       console.error('Failed to discharge patient:', err);
-      showAlert('error', err.response?.data?.error || 'Failed to process patient discharge.');
+      setDialogError(apiErrorMessage(err, 'Could not discharge the patient.'));
     } finally {
       setActionLoading(false);
     }
@@ -323,11 +343,13 @@ const DoctorDashboard = () => {
 
   // ─── 3. REQUEST BLOOD (BLOOD BANK MODULE LINKED BY PATIENT ID) ───
   const handleOpenBloodModal = (patientOrToken) => {
+    setDialogError('');
     setPatientForBlood(patientOrToken);
     setBloodModalResult(null);
 
-    // Resolve patient blood group if present
-    const group = patientOrToken?.patient_blood_group || patientOrToken?.blood_group || 'O+';
+    // The group stays empty when it is not on record, so it is chosen rather than assumed
+    const recordedGroup = patientOrToken?.patient_blood_group || patientOrToken?.blood_group;
+    const group = BLOOD_GROUPS.includes(recordedGroup) ? recordedGroup : '';
 
     // Auto-fill ward location if patient is already admitted
     const activeAdm = admittedList.find(
@@ -349,7 +371,7 @@ const DoctorDashboard = () => {
       priority: 'urgent',
       hospital_ward: defaultWard,
       purpose: 'surgery',
-      notes: patientOrToken?.symptoms ? `For patient with: ${patientOrToken.symptoms}` : '',
+      notes: patientOrToken?.symptoms ? `Patient symptoms: ${patientOrToken.symptoms}` : '',
     });
 
     setShowBloodModal(true);
@@ -357,9 +379,13 @@ const DoctorDashboard = () => {
 
   const handleConfirmBloodRequest = async (e) => {
     e.preventDefault();
+    if (!bloodForm.blood_group) {
+      setDialogError('Choose the blood group.');
+      return;
+    }
     try {
       setBloodModalLoading(true);
-      setBloodModalResult(null);
+      setDialogError('');
 
       const patientId =
         patientForBlood.patient ||
@@ -377,17 +403,23 @@ const DoctorDashboard = () => {
         priority: bloodForm.priority,
         purpose: bloodForm.purpose,
         notes: bloodForm.notes,
-        required_by_date: new Date().toISOString().split('T')[0],
+        required_by_date: toDateInput(),
       };
 
       const res = await bloodBankService.createRequest(payload);
-      setBloodModalResult(res);
 
-      showAlert('success', res.message || 'Blood unit request submitted successfully!');
+      // When the group is short, the dialog stays open on the donors who can give it
+      if (res.stock_status?.is_stock_low && res.matching_donors?.length > 0) {
+        setBloodModalResult(res);
+      } else {
+        setShowBloodModal(false);
+      }
+
+      showAlert('success', res.message || 'Blood request sent.');
       await loadHospitalData();
     } catch (err) {
       console.error('Failed to submit blood request:', err);
-      showAlert('error', err.response?.data?.error || 'Failed to submit blood request.');
+      setDialogError(apiErrorMessage(err, 'Could not send the request.'));
     } finally {
       setBloodModalLoading(false);
     }
@@ -403,115 +435,78 @@ const DoctorDashboard = () => {
   };
 
   const getPriorityBadge = (priority) => {
-    switch (priority) {
-      case 'emergency':
-        return (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300 animate-pulse">
-            🚨 EMERGENCY
-          </span>
-        );
-      case 'senior_citizen':
-        return (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-            👴 Senior Citizen
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-700 border border-gray-200">
-            Normal
-          </span>
-        );
-    }
+    const map = { emergency: ['Emergency', 'badge-danger'], senior_citizen: ['Senior citizen', 'badge-warning'] };
+    const entry = map[priority];
+    return entry ? (
+      <span className={`badge ${entry[1]}`}>{entry[0]}</span>
+    ) : (
+      <span className="badge badge-neutral">Normal</span>
+    );
   };
 
-  const currentPatient = queueData?.current_patient;
+  // The patient who was called last and is still with the doctor
+  const currentPatient = queueData?.current_called_token;
   const waitingList = queueData?.waiting_list || [];
   const completedList = queueData?.completed_list || [];
   const skippedList = queueData?.skipped_list || [];
   const stats = queueData?.stats || {};
 
+  const doctor = queueData?.doctor;
+  // null until the clinic has loaded, so the header never guesses a status
+  const onDuty = doctor ? Boolean(doctor.is_available) : null;
+  const clinicLine = [
+    doctor?.department_name,
+    doctor?.room_number,
+    doctor?.avg_consult_minutes ? `About ${doctor.avg_consult_minutes} minutes per patient` : null,
+  ].filter(Boolean).join(' · ');
+  const freeBeds = bedOverview?.summary?.available_beds;
+  const GENDER_LABEL = { M: 'Male', F: 'Female', O: 'Other' };
+
+  // Blood request form. Until the stock has loaded, no count is shown.
+  const stockKnown = Object.keys(liveStock).length > 0;
+  const chosenGroupUnits = liveStock[bloodForm.blood_group] ?? 0;
+  const chosenGroupIsShort = chosenGroupUnits < 3 || chosenGroupUnits < Number(bloodForm.units_required);
+  const bloodShortage = bloodModalResult?.stock_status?.is_stock_low ? bloodModalResult : null;
+
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Alert Notification */}
+    <div className="page space-y-6 py-8">
       {alert.message && (
         <div
-          className={`mb-6 p-4 rounded-xl flex items-center justify-between text-xs font-semibold border transition-all ${
-            alert.type === 'success'
-              ? 'bg-emerald-50 text-clinical-success border-emerald-200'
-              : 'bg-rose-50 text-clinical-danger border-rose-200'
+          role={alert.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 text-[13px] leading-[18px] text-ink ${
+            alert.type === 'success' ? 'bg-success-tint' : 'bg-danger-tint'
           }`}
         >
-          <span>{alert.message}</span>
+          <span className="flex items-center gap-2">
+            {alert.type === 'success' ? (
+              <CircleCheck size={16} strokeWidth={1.5} className="shrink-0 text-success" />
+            ) : (
+              <CircleAlert size={16} strokeWidth={1.5} className="shrink-0 text-danger" />
+            )}
+            {alert.message}
+          </span>
           <button
+            type="button"
             onClick={() => setAlert({ type: '', message: '' })}
-            className="font-mono text-[11px] font-bold uppercase tracking-wider ml-4 hover:opacity-75 cursor-pointer"
+            aria-label="Dismiss"
+            className="cursor-pointer rounded-md p-1 text-faint transition-colors hover:text-ink"
           >
-            Dismiss
+            <X size={16} strokeWidth={1.5} />
           </button>
         </div>
       )}
 
-      {/* Editorial Header Strip */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-6 mb-8 border-b border-hairline">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="editorial-eyebrow">{t('doctorPortal')}</span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-clinical-success border border-emerald-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-clinical-success animate-pulse" />
-              {t('liveQueueActive')}
-            </span>
-            <span
-              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                queueData?.doctor?.is_available ?? true
-                  ? 'bg-cobalt-tint text-cobalt border-cobalt/20'
-                  : 'bg-rose-50 text-clinical-danger border-rose-200'
-              }`}
-            >
-              {(queueData?.doctor?.is_available ?? true) ? '● On Duty' : '● Off Duty'}
-            </span>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">OPD queue</h1>
+          <div className="page-desc mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+            {onDuty !== null && (
+              <span className={`badge ${onDuty ? 'badge-success' : 'badge-neutral'}`}>{onDuty ? 'On duty' : 'Off duty'}</span>
+            )}
+            <span>{clinicLine || 'Your clinic for today'}</span>
           </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-            Dr. {user?.first_name ? `${user.first_name} ${user.last_name}` : user?.username}
-          </h1>
-          <p className="text-xs sm:text-sm text-muted">
-            {queueData?.doctor?.department_name || 'General OPD'} · Room{' '}
-            <span className="font-mono font-semibold text-ink">{queueData?.doctor?.room_number || 'OPD-1'}</span> · Avg Visit{' '}
-            <span className="font-mono font-semibold text-ink">{queueData?.doctor?.avg_consult_minutes || 10}m</span>
-          </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleToggleAvailability}
-            disabled={togglingDuty}
-            className={`editorial-btn-secondary ${
-              queueData?.doctor?.is_available ?? true
-                ? 'border-emerald-200 text-clinical-success bg-emerald-50/50 hover:bg-emerald-50'
-                : 'border-rose-200 text-clinical-danger bg-rose-50/50 hover:bg-rose-50'
-            }`}
-          >
-            {togglingDuty
-              ? 'Updating...'
-              : (queueData?.doctor?.is_available ?? true)
-              ? 'On Duty (Switch Off)'
-              : 'Off Duty (Go On Duty)'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowLeaveModal(true)}
-            className="editorial-btn-secondary"
-          >
-            Leave ({leaves.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/records/new')}
-            className="editorial-btn-primary"
-          >
-            + Clinical Rx / Notes
-          </button>
+        <div className="page-actions">
           <button
             type="button"
             onClick={() => {
@@ -519,316 +514,260 @@ const DoctorDashboard = () => {
               loadHospitalData();
             }}
             disabled={actionLoading}
-            className="editorial-btn-secondary"
+            className="btn btn-quiet"
           >
+            <RefreshCw size={16} strokeWidth={1.5} />
             Refresh
+          </button>
+          <button type="button" onClick={() => setShowLeaveModal(true)} className="btn btn-secondary">
+            Leave ({leaves.length})
+          </button>
+          <button type="button" onClick={handleToggleAvailability} disabled={togglingDuty} className="btn btn-secondary">
+            {togglingDuty ? 'Updating…' : onDuty ? 'Go off duty' : 'Go on duty'}
+          </button>
+          <button type="button" onClick={() => navigate('/records/new')} className="btn btn-primary">
+            Write a record
           </button>
         </div>
       </div>
 
-      {/* ─── CURRENTLY CALLED PATIENT HERO CONSOLE ─── */}
-      <div className="mb-8">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="font-mono text-[11px] font-semibold text-muted uppercase tracking-wider">
-            Now in Clinic Room
-          </h2>
-          {currentPatient && (
-            <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-cobalt text-white">
-              ACTIVE CONSULTATION
-            </span>
-          )}
-        </div>
+      {/* ─── PATIENT IN THE ROOM ─── */}
+      <section>
+        <h2 className="text-sm font-semibold text-ink">Now in this room</h2>
 
         {currentPatient ? (
-          <div className="editorial-card border-cobalt/30 bg-gradient-to-br from-white to-cobalt-tint/25 p-6 sm:p-7">
-            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
-              <div className="space-y-3 max-w-2xl">
-                <div className="flex items-center gap-3">
-                  <span className="px-3 py-1 bg-cobalt text-white font-mono font-bold text-base rounded-lg">
-                    {currentPatient.token_code}
-                  </span>
+          <div className="card mt-3 p-5">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="token-code text-[32px] leading-10 text-cobalt">{currentPatient.token_code}</span>
                   {getPriorityBadge(currentPatient.priority)}
                 </div>
+                <h3 className="mt-1 text-xl font-semibold text-ink">{currentPatient.patient_name}</h3>
 
-                <h3 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-                  {currentPatient.patient_name}
-                </h3>
-
-                <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-muted">
-                  <span>
-                    Patient ID:{' '}
-                    <strong className="text-ink font-mono font-semibold">
-                      {currentPatient.patient_code || `PAT-${currentPatient.patient || 1}`}
-                    </strong>
-                  </span>
-                  <span>
-                    Blood Group:{' '}
-                    <strong className="text-clinical-danger font-mono font-bold">
-                      {currentPatient.patient_blood_group || 'N/A'}
-                    </strong>
-                  </span>
-                  <span>
-                    Gender:{' '}
-                    <strong className="text-ink">
-                      {currentPatient.patient_gender === 'M'
-                        ? 'Male'
-                        : currentPatient.patient_gender === 'F'
-                        ? 'Female'
-                        : 'Other'}
-                    </strong>
-                  </span>
-                  <span>
-                    Mobile: <strong className="text-ink font-mono">{currentPatient.patient_phone || 'N/A'}</strong>
-                  </span>
-                </div>
+                <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[13px] leading-[18px]">
+                  <div className="flex gap-1.5">
+                    <dt className="text-muted">ID</dt>
+                    <dd className="font-mono text-ink">{currentPatient.patient_code || '—'}</dd>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <dt className="text-muted">Blood group</dt>
+                    <dd className="font-medium text-ink">{currentPatient.patient_blood_group || 'Not recorded'}</dd>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <dt className="text-muted">Gender</dt>
+                    <dd className="text-ink">{GENDER_LABEL[currentPatient.patient_gender] || 'Not recorded'}</dd>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <dt className="text-muted">Mobile</dt>
+                    <dd className="font-mono text-ink">{currentPatient.patient_phone || '—'}</dd>
+                  </div>
+                </dl>
 
                 {currentPatient.symptoms && (
-                  <div className="p-3.5 bg-surface rounded-xl border border-hairline text-xs text-ink">
-                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted block mb-1">
-                      Chief Complaint / Clinical Symptoms
-                    </span>
-                    “{currentPatient.symptoms}”
-                  </div>
+                  <p className="mt-3 rounded-lg bg-raised px-3.5 py-2.5 text-[13px] leading-[18px] text-ink">
+                    <span className="text-muted">Chief complaint:</span> {currentPatient.symptoms}
+                  </p>
                 )}
               </div>
 
-              {/* ── Connected Clinical Actions ── */}
-              <div className="flex flex-col gap-2 w-full lg:w-72 shrink-0">
-                <button
-                  onClick={() => handleComplete()}
-                  disabled={actionLoading}
-                  className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold text-white bg-clinical-success hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
-                >
-                  Complete Consultation
+              <div className="flex w-full shrink-0 flex-col gap-2 lg:w-64">
+                <button onClick={() => handleComplete()} disabled={actionLoading} className="btn btn-primary">
+                  Complete consultation
                 </button>
-
-                <button
-                  onClick={() => handleOpenAdmitModal(currentPatient)}
-                  disabled={actionLoading}
-                  className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold text-white bg-cobalt hover:bg-cobalt-hover transition disabled:opacity-50 cursor-pointer"
-                >
-                  Admit Patient (Ward Bed)
-                </button>
-
-                <button
-                  onClick={() => handleOpenBloodModal(currentPatient)}
-                  disabled={actionLoading}
-                  className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold text-white bg-clinical-danger hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
-                >
-                  Request Blood (Blood Bank)
-                </button>
-
                 <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => navigate(`/patient/journey/${currentPatient.patient}`)}
-                    disabled={actionLoading || !currentPatient.patient}
-                    className="editorial-btn-secondary py-2 px-2 text-[11px]"
-                  >
-                    Care Timeline
-                  </button>
-                  <button
-                    onClick={() => navigate(`/records/new?patient=${currentPatient.patient}`)}
-                    className="editorial-btn-secondary py-2 px-2 text-[11px]"
-                  >
-                    + Rx / Lab
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => navigate(`/billing/new?patient=${currentPatient.patient}&token=${currentPatient.id}`)}
-                  className="editorial-btn-secondary py-2 px-3 text-[11px] border-cobalt/20 text-cobalt bg-cobalt-tint/30 hover:bg-cobalt-tint/60"
-                >
-                  Generate OPD Invoice →
-                </button>
-
-                <div className="grid grid-cols-2 gap-2 pt-1 border-t border-hairline">
                   <button
                     onClick={() => handleCallNext()}
                     disabled={actionLoading || waitingList.length === 0}
-                    className="py-2 px-2 rounded-lg text-[11px] font-semibold text-cobalt bg-cobalt-tint hover:bg-blue-100 transition disabled:opacity-50 cursor-pointer"
+                    className="btn btn-secondary"
                   >
-                    Call Next ({waitingList.length})
+                    Call next ({waitingList.length})
+                  </button>
+                  <button onClick={() => handleSkip()} disabled={actionLoading} className="btn btn-secondary">
+                    Skip (absent)
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-hairline pt-3 text-[13px]">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAdmitModal(currentPatient)}
+                    disabled={actionLoading}
+                    className="cursor-pointer text-cobalt hover:underline"
+                  >
+                    Admit to ward
                   </button>
                   <button
-                    onClick={() => handleSkip()}
+                    type="button"
+                    onClick={() => handleOpenBloodModal(currentPatient)}
                     disabled={actionLoading}
-                    className="py-2 px-2 rounded-lg text-[11px] font-semibold text-muted bg-surface hover:bg-slate-100 border border-hairline transition cursor-pointer"
+                    className="cursor-pointer text-cobalt hover:underline"
                   >
-                    Skip (Absent)
+                    Request blood
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/patient/journey/${currentPatient.patient}`)}
+                    disabled={actionLoading || !currentPatient.patient}
+                    className="cursor-pointer text-cobalt hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Care journey
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/records/new?patient=${currentPatient.patient}`)}
+                    className="cursor-pointer text-cobalt hover:underline"
+                  >
+                    Write record
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/billing/new?patient=${currentPatient.patient}&token=${currentPatient.id}`)}
+                    className="cursor-pointer text-cobalt hover:underline"
+                  >
+                    Invoice
                   </button>
                 </div>
               </div>
             </div>
           </div>
         ) : (
-          <div className="editorial-card border-dashed p-8 text-center bg-surface/50">
-            <h3 className="font-display text-lg font-bold text-ink">No Patient Currently Called</h3>
-            <p className="text-xs text-muted mt-1 mb-5">
-              The clinic room is free. Call the next waiting patient from your queue.
-            </p>
-
+          <div className="card empty-state mt-3">
+            <h3 className="text-base font-semibold text-ink">No patient in the room</h3>
+            <p className="mt-1 text-[13px]">Call the next waiting patient when you are ready.</p>
             <button
               onClick={() => handleCallNext()}
               disabled={actionLoading || waitingList.length === 0}
-              className="editorial-btn-primary px-6 py-3 text-sm"
+              className="btn btn-primary mt-4"
             >
-              Call Next Patient ({waitingList.length} in queue)
+              Call next ({waitingList.length} waiting)
             </button>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* ─── QUEUE METRICS ─── */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
-        <div className="editorial-card p-5">
-          <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider">
-            Waiting in Lounge
-          </span>
-          <span className="font-display text-3xl font-bold text-clinical-warning mt-1.5 block">
-            {stats.waiting_count || 0}
-          </span>
+      {/* ─── TODAY AT A GLANCE ─── */}
+      <div className="stat-row">
+        <div className="stat">
+          <p className="stat-label">Waiting</p>
+          <p className="stat-value">{stats.waiting_count ?? 0}</p>
         </div>
-
-        <div className="editorial-card p-5">
-          <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider">
-            Consulted Today
-          </span>
-          <span className="font-display text-3xl font-bold text-clinical-success mt-1.5 block">
-            {stats.completed_count || 0}
-          </span>
+        <div className="stat">
+          <p className="stat-label">Consulted today</p>
+          <p className="stat-value">{stats.completed_count ?? 0}</p>
         </div>
-
-        <div className="editorial-card p-5">
-          <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider">
-            Admitted Inpatients
-          </span>
-          <span className="font-display text-3xl font-bold text-cobalt mt-1.5 block">
-            {admittedList.length}
-          </span>
+        <div className="stat">
+          <p className="stat-label">Your inpatients</p>
+          <p className="stat-value">{admittedList.length}</p>
         </div>
-
-        <div className="editorial-card p-5">
-          <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider">
-            Hospital Free Beds
-          </span>
-          <span className="font-display text-3xl font-bold text-ink mt-1.5 block">
-            {bedOverview?.summary?.available_beds ?? '--'} Free
-          </span>
+        <div className="stat">
+          <p className="stat-label">Beds free in hospital</p>
+          <p className="stat-value">{freeBeds ?? '—'}</p>
         </div>
       </div>
 
       {/* ─── NAVIGATION TABS ─── */}
-      <div className="flex border-b border-hairline mb-6 gap-2 sm:gap-6 overflow-x-auto">
+      <div role="tablist" aria-label="Queue lists" className="tabs">
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'waiting'}
           onClick={() => setActiveTab('waiting')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'waiting'
-              ? 'border-cobalt text-cobalt'
-              : 'border-transparent text-muted hover:text-ink'
-          }`}
+          className={`tab ${activeTab === 'waiting' ? 'tab-active' : ''}`}
         >
-          Waiting List ({waitingList.length})
+          Waiting <span className="font-mono text-muted">{waitingList.length}</span>
         </button>
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'admitted'}
           onClick={() => setActiveTab('admitted')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'admitted'
-              ? 'border-cobalt text-cobalt'
-              : 'border-transparent text-muted hover:text-ink'
-          }`}
+          className={`tab ${activeTab === 'admitted' ? 'tab-active' : ''}`}
         >
-          Admitted Inpatients ({admittedList.length})
+          Inpatients <span className="font-mono text-muted">{admittedList.length}</span>
         </button>
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'completed'}
           onClick={() => setActiveTab('completed')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'completed'
-              ? 'border-cobalt text-cobalt'
-              : 'border-transparent text-muted hover:text-ink'
-          }`}
+          className={`tab ${activeTab === 'completed' ? 'tab-active' : ''}`}
         >
-          Completed Today ({completedList.length})
+          Completed <span className="font-mono text-muted">{completedList.length}</span>
         </button>
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'skipped'}
           onClick={() => setActiveTab('skipped')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'skipped'
-              ? 'border-cobalt text-cobalt'
-              : 'border-transparent text-muted hover:text-ink'
-          }`}
+          className={`tab ${activeTab === 'skipped' ? 'tab-active' : ''}`}
         >
-          Skipped / Absent ({skippedList.length})
+          Skipped <span className="font-mono text-muted">{skippedList.length}</span>
         </button>
       </div>
 
       {/* ─── TAB 1: WAITING LIST (IN PRIORITY ORDER) ─── */}
       {loading ? (
         <div className="flex justify-center items-center py-20">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cobalt"></div>
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-hairline-strong border-t-cobalt" />
         </div>
       ) : activeTab === 'waiting' ? (
         <div>
           {waitingList.length === 0 ? (
-            <div className="editorial-card p-12 text-center">
-              <h3 className="font-display text-lg font-bold text-ink">Queue is Clear</h3>
+            <div className="card p-12 text-center">
+              <h3 className="text-lg font-semibold text-ink">No one is waiting</h3>
               <p className="text-xs text-muted mt-1">
-                No patients are currently waiting in the OPD lounge.
+                The waiting list is empty.
               </p>
             </div>
           ) : (
-            <div className="editorial-card overflow-x-auto">
+            <div className="card overflow-x-auto">
               <table className="min-w-full divide-y divide-hairline text-left text-xs">
-                <thead className="bg-surface text-muted uppercase font-mono text-[10px] font-semibold tracking-wider border-b border-hairline">
+                <thead>
                   <tr>
-                    <th className="px-5 py-3.5">Order</th>
-                    <th className="px-4 py-3.5">Token Code</th>
-                    <th className="px-4 py-3.5">Patient Details</th>
-                    <th className="px-4 py-3.5">Priority</th>
-                    <th className="px-4 py-3.5">Chief Complaint</th>
-                    <th className="px-5 py-3.5 text-right">Workflow Actions</th>
+                    <th scope="col" className="th">No.</th>
+                    <th scope="col" className="th">Token</th>
+                    <th scope="col" className="th">Patient</th>
+                    <th scope="col" className="th">Priority</th>
+                    <th scope="col" className="th">Chief Complaint</th>
+                    <th scope="col" className="th text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-hairline bg-white">
+                <tbody>
                   {waitingList.map((token, index) => (
                     <tr
                       key={token.id}
                       className={`hover:bg-surface/60 transition ${
-                        token.priority === 'emergency' ? 'bg-rose-50/40' : ''
+                        token.priority === 'emergency' ? 'bg-danger-tint' : ''
                       }`}
                     >
                       <td className="px-5 py-4 font-mono font-semibold text-muted">
                         #{index + 1}
                       </td>
-                      <td className="px-4 py-4">
-                        <span className="font-mono font-bold text-cobalt text-sm">
+                      <td className="td">
+                        <span className="font-mono font-medium text-cobalt text-sm">
                           {token.token_code}
                         </span>
                       </td>
-                      <td className="px-4 py-4">
+                      <td className="td">
                         <div className="font-semibold text-ink">{token.patient_name}</div>
-                        <div className="text-[11px] text-muted font-mono">
-                          {token.patient_code || `PAT-${token.patient}`} ·{' '}
-                          <span className="text-clinical-danger font-bold">{token.patient_blood_group || 'N/A'}</span>
+                        <div className="text-xs text-muted font-mono">
+                          {token.patient_code || '—'} ·{' '}
+                          <span className="font-medium text-ink">{token.patient_blood_group || 'Not recorded'}</span>
                         </div>
                       </td>
-                      <td className="px-4 py-4">{getPriorityBadge(token.priority)}</td>
+                      <td className="td">{getPriorityBadge(token.priority)}</td>
                       <td className="px-4 py-4 text-xs text-muted max-w-xs truncate">
-                        {token.symptoms || 'General Checkup'}
+                        {token.symptoms || '—'}
                       </td>
                       <td className="px-5 py-4 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => handleCallNext(token.id)}
                           disabled={actionLoading}
-                          className="editorial-btn-primary py-1.5 px-3 text-[11px]"
+                          className="btn btn-primary btn-sm"
                         >
                           Call In
                         </button>
@@ -836,7 +775,7 @@ const DoctorDashboard = () => {
                           type="button"
                           onClick={() => handleOpenAdmitModal(token)}
                           disabled={actionLoading}
-                          className="editorial-btn-secondary py-1.5 px-2.5 text-[11px]"
+                          className="btn btn-secondary btn-sm"
                         >
                           Admit
                         </button>
@@ -844,7 +783,7 @@ const DoctorDashboard = () => {
                           type="button"
                           onClick={() => handleOpenBloodModal(token)}
                           disabled={actionLoading}
-                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-clinical-danger bg-rose-50 hover:bg-rose-100 border border-rose-200 transition cursor-pointer"
+                          className="btn btn-danger-quiet btn-sm"
                         >
                           Blood
                         </button>
@@ -852,7 +791,7 @@ const DoctorDashboard = () => {
                           type="button"
                           onClick={() => handleOpenJourneyModal(token.patient)}
                           disabled={actionLoading}
-                          className="editorial-btn-secondary py-1.5 px-2.5 text-[11px]"
+                          className="btn btn-secondary btn-sm"
                         >
                           Journey
                         </button>
@@ -867,87 +806,84 @@ const DoctorDashboard = () => {
       ) : activeTab === 'admitted' ? (
         <div>
           {admittedList.length === 0 ? (
-            <div className="editorial-card p-12 text-center">
-              <h3 className="font-display text-lg font-bold text-ink">No Currently Admitted Patients</h3>
+            <div className="card p-12 text-center">
+              <h3 className="text-lg font-semibold text-ink">No admitted patients</h3>
               <p className="text-xs text-muted mt-1">
-                You do not have any patients currently admitted in hospital wards.
+                None of your patients are in a ward bed right now.
               </p>
             </div>
           ) : (
-            <div className="editorial-card overflow-x-auto">
+            <div className="card overflow-x-auto">
               <table className="min-w-full divide-y divide-hairline text-left text-xs">
-                <thead className="bg-surface text-muted uppercase font-mono text-[10px] font-semibold tracking-wider border-b border-hairline">
+                <thead>
                   <tr>
-                    <th className="px-5 py-3.5">Assigned Bed</th>
-                    <th className="px-4 py-3.5">Patient Details</th>
-                    <th className="px-4 py-3.5">Ward &amp; Category</th>
-                    <th className="px-4 py-3.5">Diagnosis</th>
-                    <th className="px-4 py-3.5">Admitted On</th>
-                    <th className="px-5 py-3.5 text-right">Workflow Actions</th>
+                    <th scope="col" className="th">Assigned Bed</th>
+                    <th scope="col" className="th">Patient Details</th>
+                    <th scope="col" className="th">Ward &amp; Category</th>
+                    <th scope="col" className="th">Diagnosis</th>
+                    <th scope="col" className="th">Admitted On</th>
+                    <th scope="col" className="th text-right">Workflow Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-hairline bg-white">
+                <tbody>
                   {admittedList.map((admission) => (
                     <tr key={admission.id} className="hover:bg-surface/60 transition">
-                      <td className="px-5 py-4">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-rose-50 text-clinical-danger border border-rose-200 font-mono font-bold text-[11px]">
+                      <td className="td">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-danger-tint text-danger border border-danger-line font-mono font-medium text-xs">
                           Bed {admission.bed_number}
                         </span>
                       </td>
 
-                      <td className="px-4 py-4">
+                      <td className="td">
                         <div className="font-semibold text-ink">{admission.patient_name}</div>
-                        <div className="text-[11px] text-muted font-mono">
-                          {admission.patient_code} · <span className="text-clinical-danger font-bold">{admission.patient_blood_group}</span>
+                        <div className="text-xs text-muted font-mono">
+                          {admission.patient_code} · <span className="font-medium text-ink">{admission.patient_blood_group || 'Not recorded'}</span>
                         </div>
                       </td>
 
-                      <td className="px-4 py-4">
+                      <td className="td">
                         <div className="font-semibold text-ink">{admission.ward_name}</div>
-                        <span className="font-mono text-[10px] uppercase text-muted">
+                        <span className="text-xs text-muted">
                           {admission.ward_type}
                         </span>
                       </td>
 
                       <td className="px-4 py-4 text-xs text-muted max-w-xs truncate">
-                        {admission.diagnosis || 'Clinical Care'}
+                        {admission.diagnosis || '—'}
                       </td>
 
-                      <td className="px-4 py-4 font-mono text-[11px] text-muted">
-                        {new Date(admission.admission_date).toLocaleString([], {
-                          dateStyle: 'short',
-                          timeStyle: 'short',
-                        })}
+                      <td className="px-4 py-4 font-mono text-xs text-muted">
+                        {formatDateTime(admission.admission_date)}
                       </td>
 
                       <td className="px-5 py-4 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => handleOpenBloodModal(admission)}
-                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-clinical-danger bg-rose-50 hover:bg-rose-100 border border-rose-200 transition cursor-pointer"
+                          className="btn btn-danger-quiet btn-sm"
                         >
                           Blood
                         </button>
                         <button
                           type="button"
                           onClick={() => handleOpenJourneyModal(admission.patient)}
-                          className="editorial-btn-secondary py-1.5 px-2.5 text-[11px]"
+                          className="btn btn-secondary btn-sm"
                         >
                           Journey
                         </button>
                         <button
                           type="button"
                           onClick={() => navigate(`/billing?patient=${admission.patient}&new=1`)}
-                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-cobalt bg-cobalt-tint hover:bg-blue-100 border border-cobalt/20 transition cursor-pointer"
+                          className="btn btn-secondary btn-sm"
                         >
                           Bill
                         </button>
                         <button
                           type="button"
                           onClick={() => handleOpenDischargeModal(admission)}
-                          className="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-ink bg-surface hover:bg-slate-200 border border-hairline transition cursor-pointer"
+                          className="btn btn-secondary btn-sm"
                         >
-                          Discharge →
+                          Discharge
                         </button>
                       </td>
                     </tr>
@@ -958,29 +894,29 @@ const DoctorDashboard = () => {
           )}
         </div>
       ) : activeTab === 'completed' ? (
-        <div className="editorial-card overflow-x-auto">
+        <div className="card overflow-x-auto">
           <table className="min-w-full divide-y divide-hairline text-left text-xs">
-            <thead className="bg-surface text-muted uppercase font-mono text-[10px] font-semibold tracking-wider border-b border-hairline">
+            <thead>
               <tr>
-                <th className="px-5 py-3.5">Token Code</th>
-                <th className="px-4 py-3.5">Patient Details</th>
-                <th className="px-4 py-3.5">Priority</th>
-                <th className="px-4 py-3.5">Status</th>
-                <th className="px-5 py-3.5 text-right">Follow-Up Workflow</th>
+                <th scope="col" className="th">Token Code</th>
+                <th scope="col" className="th">Patient Details</th>
+                <th scope="col" className="th">Priority</th>
+                <th scope="col" className="th">Status</th>
+                <th scope="col" className="th text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-hairline bg-white">
+            <tbody>
               {completedList.map((token) => (
                 <tr key={token.id} className="hover:bg-surface/60">
-                  <td className="px-5 py-4 font-mono font-bold text-ink">
+                  <td className="px-5 py-4 font-mono font-medium text-ink">
                     {token.token_code}
                   </td>
-                  <td className="px-4 py-4 font-semibold text-ink">
+                  <td className="td">
                     {token.patient_name}
                   </td>
-                  <td className="px-4 py-4">{getPriorityBadge(token.priority)}</td>
-                  <td className="px-4 py-4">
-                    <span className="font-mono text-[10px] font-bold uppercase text-clinical-success bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
+                  <td className="td">{getPriorityBadge(token.priority)}</td>
+                  <td className="td">
+                    <span className="text-xs font-medium text-success bg-success-tint px-3 py-1 rounded border border-success-line">
                       Completed
                     </span>
                   </td>
@@ -988,21 +924,21 @@ const DoctorDashboard = () => {
                     <button
                       type="button"
                       onClick={() => navigate(`/records?patient=${token.patient}&new=1`)}
-                      className="editorial-btn-secondary py-1 px-2.5 text-[11px]"
+                      className="btn btn-secondary btn-sm"
                     >
-                      + Rx / Lab
+                      Rx / Lab
                     </button>
                     <button
                       type="button"
                       onClick={() => navigate(`/billing?patient=${token.patient}&token=${token.id}&new=1`)}
-                      className="editorial-btn-secondary py-1 px-2.5 text-[11px]"
+                      className="btn btn-secondary btn-sm"
                     >
-                      Bill →
+                      Bill
                     </button>
                     <button
                       type="button"
                       onClick={() => handleOpenJourneyModal(token.patient)}
-                      className="editorial-btn-secondary py-1 px-2.5 text-[11px]"
+                      className="btn btn-secondary btn-sm"
                     >
                       Timeline
                     </button>
@@ -1013,31 +949,31 @@ const DoctorDashboard = () => {
           </table>
         </div>
       ) : (
-        <div className="editorial-card overflow-x-auto">
+        <div className="card overflow-x-auto">
           <table className="min-w-full divide-y divide-hairline text-left text-xs">
-            <thead className="bg-surface text-muted uppercase font-mono text-[10px] font-semibold tracking-wider border-b border-hairline">
+            <thead>
               <tr>
-                <th className="px-5 py-3.5">Token Code</th>
-                <th className="px-4 py-3.5">Patient</th>
-                <th className="px-5 py-3.5 text-right">Action</th>
+                <th scope="col" className="th">Token Code</th>
+                <th scope="col" className="th">Patient</th>
+                <th scope="col" className="th text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-hairline bg-white">
+            <tbody>
               {skippedList.map((token) => (
                 <tr key={token.id} className="hover:bg-surface/60">
-                  <td className="px-5 py-4 font-mono font-bold text-ink">
+                  <td className="px-5 py-4 font-mono font-medium text-ink">
                     {token.token_code}
                   </td>
-                  <td className="px-4 py-4 font-semibold text-ink">
+                  <td className="td">
                     {token.patient_name}
                   </td>
-                  <td className="px-5 py-4 text-right">
+                  <td className="td text-right">
                     <button
                       type="button"
                       onClick={() => handleCallNext(token.id)}
-                      className="editorial-btn-primary py-1.5 px-3 text-[11px]"
+                      className="btn btn-primary btn-sm"
                     >
-                      Recall Patient Now
+                      Call now
                     </button>
                   </td>
                 </tr>
@@ -1047,369 +983,314 @@ const DoctorDashboard = () => {
         </div>
       )}
 
-      {/* ─── MODAL 1: ADMIT PATIENT (BED MODULE) ─── */}
+      {/* ─── DIALOG: ADMIT THE PATIENT IN THE ROOM ─── */}
       {showAdmitModal && patientToAdmit && (
-        <div className="fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="editorial-card max-w-lg w-full p-6 sm:p-7 shadow-2xl">
-            <div className="flex items-start justify-between pb-4 border-b border-hairline">
-              <div>
-                <span className="editorial-eyebrow">Module 2 · Inpatient Admission</span>
-                <h3 className="font-display text-lg font-bold text-ink mt-0.5">
-                  Admit Patient &amp; Auto-Assign Bed
-                </h3>
-                <p className="text-xs text-muted mt-0.5 font-mono">
-                  Patient ID: {patientToAdmit.patient_code || `PAT-${patientToAdmit.patient || 1}`}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAdmitModal(false)}
-                className="text-muted hover:text-ink font-bold text-xl cursor-pointer"
-              >
-                ×
+        <Modal
+          open
+          onClose={() => setShowAdmitModal(false)}
+          title="Admit to a ward"
+          subtitle={`For ${patientToAdmit.patient_name}`}
+          size="md"
+          footer={
+            <>
+              <button type="button" onClick={() => setShowAdmitModal(false)} className="btn btn-secondary">
+                Cancel
               </button>
+              <button type="submit" form="doctor-admit-form" disabled={actionLoading} className="btn btn-primary">
+                {actionLoading ? 'Admitting…' : 'Admit'}
+              </button>
+            </>
+          }
+        >
+          <form id="doctor-admit-form" onSubmit={handleConfirmAutoAdmit} className="space-y-4">
+            <div>
+              <label htmlFor="doctor-admit-ward" className="label">
+                Ward type
+              </label>
+              <select
+                id="doctor-admit-ward"
+                value={admitForm.ward_type}
+                onChange={(e) => setAdmitForm({ ...admitForm, ward_type: e.target.value })}
+                className="input"
+              >
+                {WARD_TYPES.map(({ id, label }) => {
+                  const free = bedOverview?.ward_types?.[id]?.available;
+                  return (
+                    <option key={id} value={id} disabled={free === 0}>
+                      {label}
+                      {free === undefined ? '' : free === 0 ? ' · none free' : ` · ${free} free ${free === 1 ? 'bed' : 'beds'}`}
+                    </option>
+                  );
+                })}
+              </select>
+              <p className="field-hint">The free bed on the lowest floor is assigned.</p>
             </div>
 
-            <form onSubmit={handleConfirmAutoAdmit} className="mt-5 space-y-4">
-              <div className="p-3.5 bg-cobalt-tint/50 border border-cobalt/20 rounded-xl">
-                <span className="font-mono text-[10px] font-semibold text-cobalt uppercase tracking-wider block">
-                  Admission Target
-                </span>
-                <h4 className="font-display text-base font-bold text-ink mt-0.5">
-                  {patientToAdmit.patient_name}
-                </h4>
-                <p className="text-xs text-muted mt-0.5 font-mono">
-                  Token: {patientToAdmit.token_code} · Blood Group: {patientToAdmit.patient_blood_group || 'N/A'}
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Select Ward Category *
-                </label>
-                <select
-                  value={admitForm.ward_type}
-                  onChange={(e) => setAdmitForm({ ...admitForm, ward_type: e.target.value })}
-                  className="editorial-input"
-                >
-                  <option value="general">
-                    General Ward ({bedOverview?.ward_types?.general?.available ?? 0} free beds)
-                  </option>
-                  <option value="icu">
-                    ICU - Intensive Care Unit ({bedOverview?.ward_types?.icu?.available ?? 0} free beds)
-                  </option>
-                  <option value="private">
-                    Private Room ({bedOverview?.ward_types?.private?.available ?? 0} free beds)
-                  </option>
-                  <option value="semi">Semi-Private Room</option>
-                  <option value="emergency">Emergency Ward</option>
-                  <option value="pediatric">Pediatric Ward</option>
-                  <option value="maternity">Maternity Ward</option>
-                </select>
-                <p className="text-[11px] text-muted mt-1">
-                  Auto-assigns the lowest floor and lowest available bed number in this category.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Clinical Diagnosis &amp; Admission Reason *
-                </label>
-                <textarea
-                  rows="3"
-                  required
-                  placeholder="e.g. Acute Respiratory Distress, High Grade Fever with dehydration."
-                  value={admitForm.diagnosis}
-                  onChange={(e) => setAdmitForm({ ...admitForm, diagnosis: e.target.value })}
-                  className="editorial-input resize-none"
-                />
-              </div>
-
-              <div className="pt-4 flex justify-end gap-2.5 border-t border-hairline">
-                <button
-                  type="button"
-                  onClick={() => setShowAdmitModal(false)}
-                  className="editorial-btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="editorial-btn-primary px-5"
-                >
-                  Confirm &amp; Auto-Assign Bed
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ─── MODAL 2: DISCHARGE PATIENT (BED MODULE) ─── */}
-      {showDischargeModal && admissionToDischarge && (
-        <div className="fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="editorial-card max-w-md w-full p-6 sm:p-7 shadow-2xl">
-            <div className="flex items-start justify-between pb-3 border-b border-hairline">
-              <div>
-                <span className="editorial-eyebrow">Ward Release</span>
-                <h3 className="font-display text-base font-bold text-ink mt-0.5">
-                  Patient Discharge &amp; Bed Release
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowDischargeModal(false)}
-                className="text-muted hover:text-ink font-bold text-xl cursor-pointer"
-              >
-                ×
-              </button>
+            <div>
+              <label htmlFor="doctor-admit-reason" className="label">
+                Reason for admission
+              </label>
+              <textarea
+                id="doctor-admit-reason"
+                rows={3}
+                required
+                placeholder="What the patient is being kept in for"
+                value={admitForm.diagnosis}
+                onChange={(e) => setAdmitForm({ ...admitForm, diagnosis: e.target.value })}
+                className="input resize-none"
+              />
             </div>
 
-            <form onSubmit={handleConfirmDischarge} className="mt-4 space-y-4">
-              <div className="p-3.5 bg-surface border border-hairline rounded-xl text-xs space-y-1">
-                <p>
-                  <span className="text-muted">Patient:</span>{' '}
-                  <strong className="text-ink">{admissionToDischarge.patient_name}</strong>{' '}
-                  <span className="font-mono text-muted">({admissionToDischarge.patient_code})</span>
-                </p>
-                <p>
-                  <span className="text-muted">Assigned Bed:</span>{' '}
-                  <strong className="text-clinical-danger font-mono">
-                    Bed {admissionToDischarge.bed_number} ({admissionToDischarge.ward_name})
-                  </strong>
-                </p>
-                <p>
-                  <span className="text-muted">Admitted On:</span>{' '}
-                  <span className="font-mono text-ink">{new Date(admissionToDischarge.admission_date).toLocaleString()}</span>
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Discharge Summary / Clinical Notes
-                </label>
-                <textarea
-                  rows="3"
-                  value={dischargeNotes}
-                  onChange={(e) => setDischargeNotes(e.target.value)}
-                  placeholder="e.g. Condition stabilized. Prescribed medications for 7 days."
-                  className="editorial-input text-xs resize-none"
-                />
-              </div>
-
-              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-clinical-success font-medium">
-                Once discharged, Bed {admissionToDischarge.bed_number} will immediately become Available.
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2 border-t border-hairline">
-                <button
-                  type="button"
-                  onClick={() => setShowDischargeModal(false)}
-                  className="editorial-btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="px-5 py-2 rounded-lg text-xs font-semibold bg-clinical-danger hover:opacity-95 text-white transition disabled:opacity-50 cursor-pointer"
-                >
-                  Confirm Discharge &amp; Free Bed
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ─── MODAL 3: REQUEST BLOOD ─── */}
-      {showBloodModal && patientForBlood && (
-        <div className="fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="editorial-card max-w-lg w-full p-6 sm:p-7 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between pb-4 border-b border-hairline">
-              <div>
-                <span className="editorial-eyebrow text-clinical-danger">Module 3 · Blood Requisition</span>
-                <h3 className="font-display text-lg font-bold text-ink mt-0.5">
-                  Request Blood Units
-                </h3>
-                <p className="text-xs text-muted mt-0.5 font-mono">
-                  Patient ID: {patientForBlood.patient_code || `PAT-${patientForBlood.patient || patientForBlood.id || 1}`}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowBloodModal(false)}
-                className="text-muted hover:text-ink font-bold text-xl cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
-
-            {bloodModalResult?.stock_status?.is_stock_low && (
-              <div className="mt-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-red-900 text-xs space-y-2">
-                <p className="font-bold text-sm text-clinical-danger">
-                  Low Blood Stock Warning
-                </p>
-                <p>
-                  Only <strong>{bloodModalResult.stock_status.units_available} units</strong> of{' '}
-                  <strong>{bloodModalResult.stock_status.blood_group}</strong> available in bank.
-                </p>
-
-                {bloodModalResult.matching_donors?.length > 0 && (
-                  <div className="pt-2 space-y-1.5 max-h-40 overflow-y-auto">
-                    {bloodModalResult.matching_donors.slice(0, 4).map((d) => (
-                      <div
-                        key={d.id}
-                        className="p-2 bg-white rounded-lg border border-rose-200 flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <strong className="text-ink">{d.name}</strong> ({d.blood_group}) · {d.city}
-                        </div>
-                        <a
-                          href={`tel:${d.phone}`}
-                          className="px-2.5 py-1 rounded bg-clinical-danger text-white font-mono font-bold text-[11px]"
-                        >
-                          {d.phone}
-                        </a>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+            {dialogError && (
+              <p role="alert" className="field-error">
+                {dialogError}
+              </p>
             )}
+          </form>
+        </Modal>
+      )}
 
-            <form onSubmit={handleConfirmBloodRequest} className="mt-4 space-y-4">
-              <div className="p-3.5 bg-rose-50/60 border border-rose-200 rounded-xl">
-                <span className="font-mono text-[10px] font-semibold text-clinical-danger uppercase tracking-wider block">
-                  Patient Recipient
-                </span>
-                <h4 className="font-display text-base font-bold text-ink mt-0.5">
-                  {patientForBlood.patient_name || patientForBlood.name}
-                </h4>
-                <p className="text-xs text-muted mt-0.5">
-                  Blood Group: <strong className="font-mono text-clinical-danger">{patientForBlood.patient_blood_group || patientForBlood.blood_group || 'O+'}</strong> · Location: <strong className="text-ink">{bloodForm.hospital_ward}</strong>
-                </p>
-              </div>
-
+      {/* ─── DIALOG: DISCHARGE AN INPATIENT ─── */}
+      {showDischargeModal && admissionToDischarge && (
+        <Modal
+          open
+          onClose={() => setShowDischargeModal(false)}
+          title="Discharge patient"
+          subtitle={`For ${admissionToDischarge.patient_name}`}
+          footer={
+            <>
+              <button type="button" onClick={() => setShowDischargeModal(false)} className="btn btn-secondary">
+                Cancel
+              </button>
+              <button type="submit" form="doctor-discharge-form" disabled={actionLoading} className="btn btn-danger">
+                {actionLoading ? 'Discharging…' : 'Discharge'}
+              </button>
+            </>
+          }
+        >
+          <form id="doctor-discharge-form" onSubmit={handleConfirmDischarge} className="space-y-4">
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[13px]">
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-ink">
-                    Blood Group Required *
-                  </label>
-                  <span className="font-mono text-[11px] font-bold text-clinical-danger bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                    {liveStock[bloodForm.blood_group] ?? 0}u in stock
-                  </span>
-                </div>
+                <dt className="text-muted">Bed</dt>
+                <dd className="font-mono font-medium text-ink">
+                  {admissionToDischarge.bed_number} · {admissionToDischarge.ward_name}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">Admitted</dt>
+                <dd className="text-ink">{formatDateTime(admissionToDischarge.admission_date)}</dd>
+              </div>
+            </dl>
+
+            <div>
+              <label htmlFor="doctor-discharge-notes" className="label">
+                Discharge summary
+              </label>
+              <textarea
+                id="doctor-discharge-notes"
+                rows={4}
+                required
+                autoFocus
+                value={dischargeNotes}
+                onChange={(e) => setDischargeNotes(e.target.value)}
+                placeholder="How the patient is at discharge, and the advice they go home with."
+                className="input resize-none"
+              />
+            </div>
+
+            {dialogError && (
+              <p role="alert" className="field-error">
+                {dialogError}
+              </p>
+            )}
+          </form>
+        </Modal>
+      )}
+
+      {/* ─── DIALOG: REQUEST BLOOD FOR THE PATIENT IN THE ROOM ─── */}
+      {/* After a request for a group that is short, it lists the donors who can give it. */}
+      {showBloodModal && patientForBlood && (
+        <Modal
+          open
+          onClose={() => setShowBloodModal(false)}
+          title={bloodShortage ? 'Donors to call' : 'Request blood'}
+          subtitle={`For ${patientForBlood.patient_name || patientForBlood.name}${
+            bloodForm.blood_group ? ` · ${bloodForm.blood_group}` : ''
+          }`}
+          size="md"
+          footer={
+            bloodShortage ? (
+              <button type="button" onClick={() => setShowBloodModal(false)} className="btn btn-secondary">
+                Close
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={() => setShowBloodModal(false)} className="btn btn-secondary">
+                  Cancel
+                </button>
+                <button type="submit" form="doctor-blood-form" disabled={bloodModalLoading} className="btn btn-primary">
+                  {bloodModalLoading ? 'Sending…' : 'Send request'}
+                </button>
+              </>
+            )
+          }
+        >
+          {bloodShortage ? (
+            <div className="space-y-4">
+              <p role="alert" className="alert alert-danger">
+                <Siren size={16} strokeWidth={1.5} className="mt-px shrink-0 text-danger" />
+                <span>
+                  Only {bloodShortage.stock_status.units_available}{' '}
+                  {bloodShortage.stock_status.units_available === 1 ? 'unit' : 'units'} of{' '}
+                  {bloodShortage.stock_status.blood_group} in stock, so donors who can give{' '}
+                  {bloodShortage.stock_status.blood_group} are listed below:
+                </span>
+              </p>
+
+              <ul className="space-y-2">
+                {bloodShortage.matching_donors.map((donor) => (
+                  <li
+                    key={donor.id}
+                    className="flex items-center justify-between gap-3 rounded-lg bg-raised px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-ink">{donor.name}</p>
+                      <p className="truncate text-[13px] text-muted">
+                        {donor.blood_group} · {donor.city || 'City not recorded'} ·{' '}
+                        <span className="font-mono">{donor.phone}</span>
+                      </p>
+                    </div>
+                    <a href={`tel:${donor.phone}`} className="btn btn-secondary btn-sm shrink-0">
+                      <Phone size={14} strokeWidth={1.5} />
+                      Call
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <form id="doctor-blood-form" onSubmit={handleConfirmBloodRequest} className="space-y-4">
+              <div>
+                <label htmlFor="doctor-blood-group" className="label">
+                  Blood group
+                </label>
                 <select
+                  id="doctor-blood-group"
+                  required
                   value={bloodForm.blood_group}
                   onChange={(e) => setBloodForm({ ...bloodForm, blood_group: e.target.value })}
-                  className="editorial-input font-mono font-bold text-clinical-danger"
+                  className="input font-mono font-medium"
                 >
-                  {['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map((bg) => (
+                  <option value="">Choose</option>
+                  {BLOOD_GROUPS.map((bg) => (
                     <option key={bg} value={bg}>
-                      {bg} ({liveStock[bg] ?? 0} units available)
+                      {bg}
+                      {stockKnown ? ` · ${liveStock[bg] ?? 0} in stock` : ''}
                     </option>
                   ))}
                 </select>
+                {bloodForm.blood_group && stockKnown && (
+                  <p className={`field-hint ${chosenGroupIsShort ? 'text-danger' : ''}`}>
+                    {chosenGroupUnits} in stock
+                    {chosenGroupUnits < Number(bloodForm.units_required)
+                      ? ', fewer than this request'
+                      : chosenGroupUnits < 3
+                        ? ', below the reserve of 3'
+                        : ''}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">
-                    Units Needed *
+                  <label htmlFor="doctor-blood-units" className="label">
+                    Units
                   </label>
                   <input
+                    id="doctor-blood-units"
                     type="number"
                     min="1"
                     max="10"
                     required
                     value={bloodForm.units_required}
                     onChange={(e) => setBloodForm({ ...bloodForm, units_required: e.target.value })}
-                    className="editorial-input font-mono font-bold"
+                    className="input font-mono"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">
-                    Urgency Priority *
+                  <label htmlFor="doctor-blood-urgency" className="label">
+                    Urgency
                   </label>
                   <select
+                    id="doctor-blood-urgency"
                     value={bloodForm.priority}
                     onChange={(e) => setBloodForm({ ...bloodForm, priority: e.target.value })}
-                    className="editorial-input font-semibold"
+                    className="input"
                   >
-                    <option value="normal">Normal</option>
-                    <option value="urgent">Urgent (2–4 hrs)</option>
-                    <option value="emergency">Emergency (Immediate)</option>
+                    {URGENCY.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">
-                    Hospital Location
+                  <label htmlFor="doctor-blood-place" className="label">
+                    Ward or room
                   </label>
                   <input
+                    id="doctor-blood-place"
                     type="text"
                     value={bloodForm.hospital_ward}
                     onChange={(e) => setBloodForm({ ...bloodForm, hospital_ward: e.target.value })}
-                    className="editorial-input"
+                    className="input"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1.5">
-                    Purpose / Case
+                  <label htmlFor="doctor-blood-purpose" className="label">
+                    Purpose
                   </label>
                   <select
+                    id="doctor-blood-purpose"
                     value={bloodForm.purpose}
                     onChange={(e) => setBloodForm({ ...bloodForm, purpose: e.target.value })}
-                    className="editorial-input"
+                    className="input"
                   >
-                    <option value="surgery">Surgery</option>
-                    <option value="accident">Accident / Trauma</option>
-                    <option value="anemia">Severe Anemia</option>
-                    <option value="thalassemia">Thalassemia</option>
-                    <option value="maternity">Maternity</option>
-                    <option value="other">Other</option>
+                    {PURPOSES.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Doctor Clinical Orders
+                <label htmlFor="doctor-blood-notes" className="label">
+                  Notes for the blood bank
                 </label>
                 <textarea
-                  rows="2"
-                  placeholder="e.g. Prepare for emergency cross-matching before procedure."
+                  id="doctor-blood-notes"
+                  rows={2}
                   value={bloodForm.notes}
                   onChange={(e) => setBloodForm({ ...bloodForm, notes: e.target.value })}
-                  className="editorial-input text-xs resize-none"
+                  className="input resize-none"
                 />
               </div>
 
-              <div className="pt-4 flex justify-end gap-2.5 border-t border-hairline">
-                <button
-                  type="button"
-                  onClick={() => setShowBloodModal(false)}
-                  className="editorial-btn-secondary"
-                >
-                  Close
-                </button>
-                <button
-                  type="submit"
-                  disabled={bloodModalLoading}
-                  className="px-5 py-2 rounded-lg text-xs font-semibold text-white bg-clinical-danger hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
-                >
-                  {bloodModalLoading ? 'Submitting...' : 'Dispatch Blood Request'}
-                </button>
-              </div>
+              {dialogError && (
+                <p role="alert" className="field-error">
+                  {dialogError}
+                </p>
+              )}
             </form>
-          </div>
-        </div>
+          )}
+        </Modal>
       )}
 
       {/* ─── MODAL 4: UNIFIED PATIENT JOURNEY TIMELINE ─── */}
@@ -1419,105 +1300,112 @@ const DoctorDashboard = () => {
         patientId={journeyPatientId}
       />
 
-      {/* ─── MODAL 5: DOCTOR LEAVE SCHEDULE ─── */}
-      {showLeaveModal && (
-        <div className="fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="editorial-card max-w-lg w-full p-6 sm:p-7 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between pb-4 border-b border-hairline">
+      {/* ─── DIALOG: DUTY LEAVE ─── */}
+      <Modal
+        open={showLeaveModal}
+        onClose={() => setShowLeaveModal(false)}
+        title="Duty leave"
+        subtitle="Patients cannot book advance tokens for you on these dates."
+        size="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setShowLeaveModal(false)} className="btn btn-secondary">
+              Close
+            </button>
+            <button type="submit" form="doctor-leave-form" disabled={actionLoading} className="btn btn-primary">
+              {actionLoading ? 'Saving…' : 'Add leave'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-5">
+          <form id="doctor-leave-form" onSubmit={handleCreateLeave} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <span className="editorial-eyebrow">Availability Control</span>
-                <h3 className="font-display text-lg font-bold text-ink mt-0.5">Manage Availability &amp; Leaves</h3>
-                <p className="text-xs text-muted mt-0.5">
-                  Patients booking advance OPD tokens are blocked on your scheduled leave dates.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowLeaveModal(false)}
-                className="text-muted hover:text-ink font-bold text-xl cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateLeave} className="mt-4 space-y-3 bg-surface p-4 rounded-xl border border-hairline">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Start Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={leaveForm.start_date}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, start_date: e.target.value })}
-                    className="editorial-input py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">End Date</label>
-                  <input
-                    type="date"
-                    required
-                    min={leaveForm.start_date}
-                    value={leaveForm.end_date}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, end_date: e.target.value })}
-                    className="editorial-input py-2 text-xs"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Reason / Coverage Note</label>
+                <label htmlFor="doctor-leave-start" className="label">
+                  From
+                </label>
                 <input
-                  type="text"
+                  id="doctor-leave-start"
+                  type="date"
                   required
-                  placeholder="e.g., Medical Conference / Planned Leave"
-                  value={leaveForm.reason}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
-                  className="editorial-input py-2 text-xs"
+                  min={toDateInput()}
+                  value={leaveForm.start_date}
+                  onChange={(e) => setLeaveForm({ ...leaveForm, start_date: e.target.value })}
+                  className="input"
                 />
               </div>
-              <button
-                type="submit"
-                disabled={actionLoading}
-                className="w-full editorial-btn-primary py-2.5"
-              >
-                {actionLoading ? 'Saving Leave...' : '+ Add Leave Window'}
-              </button>
-            </form>
-
-            <div className="mt-5">
-              <h4 className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted mb-2.5">
-                Scheduled Leaves ({leaves.length})
-              </h4>
-              {leaves.length === 0 ? (
-                <p className="text-xs text-muted py-4 text-center">No scheduled leaves.</p>
-              ) : (
-                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                  {leaves.map((lv) => (
-                    <div
-                      key={lv.id}
-                      className="p-3 rounded-xl border border-hairline bg-white flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <p className="font-mono font-bold text-ink">
-                          {lv.start_date} &rarr; {lv.end_date}
-                        </p>
-                        <p className="text-muted text-[11px]">{lv.reason || 'Planned Leave'}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteLeave(lv.id)}
-                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-clinical-danger border border-rose-200 font-semibold text-[11px] transition cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div>
+                <label htmlFor="doctor-leave-end" className="label">
+                  To
+                </label>
+                <input
+                  id="doctor-leave-end"
+                  type="date"
+                  required
+                  min={leaveForm.start_date}
+                  value={leaveForm.end_date}
+                  onChange={(e) => setLeaveForm({ ...leaveForm, end_date: e.target.value })}
+                  className="input"
+                />
+              </div>
             </div>
-          </div>
+
+            <div>
+              <label htmlFor="doctor-leave-reason" className="label">
+                Reason
+              </label>
+              <input
+                id="doctor-leave-reason"
+                type="text"
+                required
+                placeholder="Conference, training, planned absence"
+                value={leaveForm.reason}
+                onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
+                className="input"
+              />
+            </div>
+
+            {dialogError && (
+              <p role="alert" className="field-error">
+                {dialogError}
+              </p>
+            )}
+          </form>
+
+          <section>
+            <h3 className="text-sm font-semibold text-ink">Scheduled leave ({leaves.length})</h3>
+            {leaves.length === 0 ? (
+              <p className="field-hint">No leave is scheduled.</p>
+            ) : (
+              <ul className="mt-3 max-h-52 space-y-2 overflow-y-auto">
+                {leaves.map((lv) => (
+                  <li
+                    key={lv.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-hairline px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-ink">
+                        {formatDate(lv.start_date)}
+                        {lv.end_date && lv.end_date !== lv.start_date ? ` to ${formatDate(lv.end_date)}` : ''}
+                      </p>
+                      <p className="truncate text-[13px] text-muted">{lv.reason || 'Leave'}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteLeave(lv.id)}
+                      className="btn btn-danger-quiet btn-sm shrink-0"
+                    >
+                      Cancel leave
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
-      )}
+      </Modal>
+
     </div>
   );
 };

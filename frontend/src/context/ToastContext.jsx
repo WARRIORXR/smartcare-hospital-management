@@ -1,13 +1,20 @@
 /**
  * src/context/ToastContext.jsx
  * ----------------------------
- * Global Toast Notification Context for SmartCare HMS.
- * Provides user feedback for success messages, errors, warnings, and alerts.
+ * Global toast notifications for success, error, warning and info messages.
  */
 
 import React, { createContext, useContext, useState, useCallback } from 'react';
+import { CircleCheck, CircleAlert, TriangleAlert, Info, X } from 'lucide-react';
 
 const ToastContext = createContext(null);
+
+const STYLES = {
+  success: { Icon: CircleCheck, iconClass: 'text-success' },
+  error: { Icon: CircleAlert, iconClass: 'text-danger' },
+  warning: { Icon: TriangleAlert, iconClass: 'text-warning' },
+  info: { Icon: Info, iconClass: 'text-cobalt' },
+};
 
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([]);
@@ -18,50 +25,33 @@ export const ToastProvider = ({ children }) => {
 
   const showToast = useCallback((message, type = 'success', duration = 4000) => {
     const id = Date.now() + Math.random().toString(36).substring(2, 5);
-    const newToast = { id, message, type };
-
-    setToasts((prev) => [...prev, newToast]);
-
+    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
     if (duration > 0) {
-      setTimeout(() => {
-        removeToast(id);
-      }, duration);
+      setTimeout(() => removeToast(id), duration);
     }
   }, [removeToast]);
 
   return (
     <ToastContext.Provider value={{ showToast, removeToast }}>
       {children}
-      {/* Toast Notification Container */}
-      <div className="fixed bottom-5 right-5 z-50 flex flex-col space-y-2.5 max-w-sm w-full pointer-events-none">
+      <div
+        className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2"
+        role="status"
+        aria-live="polite"
+      >
         {toasts.map((toast) => {
-          let bgClass = 'bg-emerald-600 text-white';
-          let icon = '✅';
-          if (toast.type === 'error') {
-            bgClass = 'bg-rose-600 text-white';
-            icon = '❌';
-          } else if (toast.type === 'warning') {
-            bgClass = 'bg-amber-600 text-white';
-            icon = '⚠️';
-          } else if (toast.type === 'info') {
-            bgClass = 'bg-blue-600 text-white';
-            icon = 'ℹ️';
-          }
-
+          const { Icon, iconClass } = STYLES[toast.type] || STYLES.info;
           return (
-            <div
-              key={toast.id}
-              className={`pointer-events-auto flex items-start justify-between p-4 rounded-xl shadow-xl transition-all duration-300 transform translate-y-0 ${bgClass}`}
-            >
-              <div className="flex items-start space-x-2.5 pr-2">
-                <span className="text-base select-none">{icon}</span>
-                <p className="text-xs font-semibold leading-relaxed mt-0.5">{toast.message}</p>
-              </div>
+            <div key={toast.id} className="card pointer-events-auto flex items-start gap-3 p-4">
+              <Icon size={16} strokeWidth={1.5} className={`mt-0.5 shrink-0 ${iconClass}`} />
+              <p className="flex-1 text-sm leading-[18px] text-ink">{toast.message}</p>
               <button
+                type="button"
                 onClick={() => removeToast(toast.id)}
-                className="text-white/80 hover:text-white text-sm font-bold ml-2 select-none"
+                aria-label="Dismiss"
+                className="cursor-pointer text-faint transition-colors hover:text-ink"
               >
-                ✕
+                <X size={16} strokeWidth={1.5} />
               </button>
             </div>
           );
@@ -74,9 +64,8 @@ export const ToastProvider = ({ children }) => {
 export const useToast = () => {
   const context = useContext(ToastContext);
   if (!context) {
-    // Graceful fallback if called outside ToastProvider
     return {
-      showToast: (msg) => console.log('Toast:', msg),
+      showToast: (msg) => console.error('Toast:', msg),
       removeToast: () => {},
     };
   }

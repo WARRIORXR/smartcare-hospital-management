@@ -1,21 +1,31 @@
 /**
  * src/pages/billing/BillingPage.jsx
  * ---------------------------------
- * Module 5: Hospital Invoices, OPD + Ward Charge Calculation & PDF Receipt Downloads.
- * Supports URL pre-filling via ?patient=<id>&token=<id>&new=1 from Doctor & Reception workflows.
+ * Invoices for OPD consultations, ward stays and extra items, each with a PDF
+ * receipt. Staff create invoices on /billing/new; a link with ?new=1 opens it.
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { ChevronRight, Download, TriangleAlert } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useLanguage } from '../../context/LanguageContext';
 import clinicalService from '../../services/clinicalService';
-import hospitalService from '../../services/hospitalService';
-import opdService from '../../services/opdService';
+import { useToast } from '../../context/ToastContext';
+import { apiErrorMessage } from '../../services/api';
+import PageLoader from '../../components/common/PageLoader';
+import { formatDateTime, formatMoney, humanize } from '../../utils/format';
+
+const METHODS = [
+  { id: 'upi', label: 'UPI' },
+  { id: 'card', label: 'Card' },
+  { id: 'cash', label: 'Cash' },
+];
+
+const methodLabel = (id) => METHODS.find((m) => m.id === id)?.label || humanize(id);
 
 const BillingPage = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
-  const { t } = useLanguage();
+  const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -29,396 +39,293 @@ const BillingPage = () => {
   const urlOpenNew = searchParams.get('new') === '1';
 
   const [invoices, setInvoices] = useState([]);
-  const [patients, setPatients] = useState([]);
-  const [tokens, setTokens] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [payingId, setPayingId] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'unpaid' | 'paid'
   const [paymentMethod, setPaymentMethod] = useState('upi');
-  const [msg, setMsg] = useState({ type: '', text: '' });
+  const [expandedId, setExpandedId] = useState(null);
   const actionRef = useRef(false);
 
-  const [showGenModal, setShowGenModal] = useState(false);
-  const [genForm, setGenForm] = useState({
-    patient_id: urlPatientId,
-    token_id: urlTokenId,
-    extraDesc: '',
-    extraPrice: '',
-    discount_amount: '0',
-    notes: '',
-  });
-  const [submitting, setSubmitting] = useState(false);
-
+  // Other pages link here with ?new=1 to start an invoice for a patient or token.
   useEffect(() => {
-    if (isStaff && (urlPatientId || urlTokenId)) {
-      setGenForm((prev) => ({
-        ...prev,
-        patient_id: urlPatientId || prev.patient_id,
-        token_id: urlTokenId || prev.token_id,
-      }));
-      if (urlOpenNew) setShowGenModal(true);
-    }
-  }, [isStaff, urlPatientId, urlTokenId, urlOpenNew]);
+    if (!isStaff || !urlOpenNew) return;
+    const qs = new URLSearchParams();
+    if (urlPatientId) qs.set('patient', urlPatientId);
+    if (urlTokenId) qs.set('token', urlTokenId);
+    const query = qs.toString();
+    navigate(`/billing/new${query ? `?${query}` : ''}`, { replace: true });
+  }, [isStaff, urlOpenNew, urlPatientId, urlTokenId, navigate]);
 
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(false);
       const invs = await clinicalService.getInvoices();
       setInvoices(invs || []);
-      if (isStaff) {
-        const [pats, toks] = await Promise.all([
-          hospitalService.getPatients(),
-          opdService.getTokens().catch(() => []),
-        ]);
-        setPatients(pats || []);
-        setTokens(toks || []);
-      }
     } catch (err) {
       console.error('Billing load failed', err);
-      setMsg({ type: 'error', text: 'Could not load hospital invoices.' });
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
-  }, [isStaff]);
+  }, []);
 
   useEffect(() => {
     if (!isAuthorizedBilling) return;
     loadData();
   }, [isAuthorizedBilling, loadData]);
 
-  if (authLoading) return <div className="p-8 text-center text-muted text-sm">Checking authorization...</div>;
+  if (authLoading) return <PageLoader />;
   if (!isAuthorizedBilling) {
     return <Navigate to="/dashboard" replace />;
   }
 
-  const handlePay = async (invId, method = 'upi') => {
+  const handlePay = async (inv) => {
     if (actionRef.current) return;
     actionRef.current = true;
-    setPayingId(invId);
+    setPayingId(inv.id);
     try {
-      await clinicalService.payInvoice(invId, method);
-      setMsg({ type: 'success', text: `Invoice settled cleanly via ${method.toUpperCase()}. PDF receipt is ready.` });
+      await clinicalService.payInvoice(inv.id, paymentMethod);
+      showToast(
+        isStaff
+          ? `${inv.invoice_number} marked as paid by ${methodLabel(paymentMethod)}.`
+          : `Payment received for ${inv.invoice_number}. The receipt is ready to download.`,
+        'success'
+      );
       await loadData();
     } catch (err) {
-      setMsg({ type: 'error', text: err.response?.data?.detail || 'Payment failed.' });
+      showToast(apiErrorMessage(err, 'Could not record the payment.'), 'error');
     } finally {
       setPayingId(null);
       actionRef.current = false;
     }
   };
 
-  const handleGenerate = async (e) => {
-    e.preventDefault();
-    if (actionRef.current) return;
-    actionRef.current = true;
+  const handleDownload = async (inv) => {
     try {
-      setSubmitting(true);
-      const payload = {
-        patient_id: genForm.patient_id ? parseInt(genForm.patient_id) : null,
-        token_id: genForm.token_id ? parseInt(genForm.token_id) : null,
-        discount_amount: parseFloat(genForm.discount_amount || 0),
-        notes: genForm.notes,
-        extra_items:
-          genForm.extraDesc.trim() && genForm.extraPrice
-            ? [{
-                description: genForm.extraDesc.trim(),
-                category: 'other',
-                quantity: 1,
-                unit_price: parseFloat(genForm.extraPrice),
-              }]
-            : [],
-      };
-      await clinicalService.generateInvoice(payload);
-      setMsg({ type: 'success', text: 'Invoice generated with official PDF receipt ready.' });
-      setShowGenModal(false);
-      setGenForm({ patient_id: '', token_id: '', extraDesc: '', extraPrice: '', discount_amount: '0', notes: '' });
-      await loadData();
+      await clinicalService.downloadInvoicePdf(inv.id, inv.invoice_number);
     } catch (err) {
-      setMsg({ type: 'error', text: err.response?.data?.detail || 'Failed to generate invoice.' });
-    } finally {
-      actionRef.current = false;
-      setSubmitting(false);
+      showToast(apiErrorMessage(err, 'Could not download the receipt.'), 'error');
     }
   };
 
-  const paidTotal = invoices.filter((i) => i.status === 'paid').reduce((s, i) => s + Number(i.total_amount || 0), 0);
-  const unpaidTotal = invoices.filter((i) => i.status !== 'paid').reduce((s, i) => s + Number(i.total_amount || 0), 0);
-  const filteredInvoices = invoices.filter((i) => {
-    if (statusFilter === 'paid') return i.status === 'paid';
-    if (statusFilter === 'unpaid') return i.status !== 'paid';
-    return true;
-  });
+  const paidInvoices = invoices.filter((i) => i.status === 'paid');
+  const unpaidInvoices = invoices.filter((i) => i.status !== 'paid');
+  const unpaidTotal = unpaidInvoices.reduce((s, i) => s + Number(i.total_amount || 0), 0);
+  const filteredInvoices = statusFilter === 'paid' ? paidInvoices : statusFilter === 'unpaid' ? unpaidInvoices : invoices;
+
+  const tabs = [
+    { id: 'all', label: 'All', count: invoices.length },
+    { id: 'unpaid', label: 'Unpaid', count: unpaidInvoices.length },
+    { id: 'paid', label: 'Paid', count: paidInvoices.length },
+  ];
+
+  const emptyText = {
+    all: ['No invoices yet', 'Invoices appear here once one is created for a visit.'],
+    unpaid: ['Nothing to collect', 'Every invoice is paid.'],
+    paid: ['No paid invoices yet', 'Paid invoices are listed here.'],
+  }[statusFilter];
 
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header Strip */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-6 border-b border-hairline">
-        <div className="space-y-1.5">
-          <span className="editorial-eyebrow">Financial Desk · Itemized OPD &amp; Ward Billing</span>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">{t('billingTitle')}</h1>
-          <p className="text-xs sm:text-sm text-muted">
-            Automated OPD consultation &amp; ward occupancy billing with official downloadable PDF receipts.
-          </p>
+    <div className="page space-y-6 py-8">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Billing</h1>
+          <p className="page-desc">Invoices for consultations and ward stays, each with a PDF receipt.</p>
         </div>
         {isStaff && (
-          <button
-            type="button"
-            onClick={() => navigate('/billing/new')}
-            className="editorial-btn-primary shrink-0"
-          >
-            + Generate New Invoice
-          </button>
+          <div className="page-actions">
+            <button type="button" onClick={() => navigate('/billing/new')} className="btn btn-primary">
+              New invoice
+            </button>
+          </div>
         )}
       </div>
 
-      {/* Summary KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="editorial-card p-5">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">Total Invoices</span>
-          <p className="font-display text-2xl font-bold text-ink mt-1">{invoices.length}</p>
+      <div className="stat-row">
+        <div className="stat">
+          <p className="stat-label">Invoices</p>
+          <p className="stat-value">{invoices.length}</p>
         </div>
-        <div className="editorial-card p-5">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">Paid &amp; Settled</span>
-          <p className="font-mono text-2xl font-bold text-clinical-success mt-1">₹{paidTotal.toFixed(2)}</p>
+        <div className="stat">
+          <p className="stat-label">Paid</p>
+          <p className="stat-value">{paidInvoices.length}</p>
         </div>
-        <div className="editorial-card p-5">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">Pending Balance</span>
-          <p className="font-mono text-2xl font-bold text-clinical-warning mt-1">₹{unpaidTotal.toFixed(2)}</p>
+        <div className="stat">
+          <p className="stat-label">Unpaid</p>
+          <p className={`stat-value ${unpaidInvoices.length > 0 ? 'text-warning' : ''}`}>{unpaidInvoices.length}</p>
+        </div>
+        <div className="stat">
+          <p className="stat-label">Outstanding</p>
+          <p className="mt-1 text-[22px] leading-8 font-medium text-ink">{formatMoney(unpaidTotal)}</p>
         </div>
       </div>
 
-      {/* Filter Tabs & Payment Mode */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
-        <div className="flex items-center gap-2">
-          {[
-            { id: 'all', label: `All Invoices (${invoices.length})` },
-            { id: 'unpaid', label: `Unpaid (${invoices.filter((i) => i.status !== 'paid').length})` },
-            { id: 'paid', label: `Paid (${invoices.filter((i) => i.status === 'paid').length})` },
-          ].map((tab) => (
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div role="tablist" aria-label="Invoices by status" className="tabs">
+          {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={statusFilter === tab.id}
               onClick={() => setStatusFilter(tab.id)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                statusFilter === tab.id
-                  ? 'bg-cobalt text-white border-cobalt'
-                  : 'bg-white border-hairline text-muted hover:text-ink hover:bg-surface'
-              }`}
+              className={`tab ${statusFilter === tab.id ? 'tab-active' : ''}`}
             >
               {tab.label}
+              <span className="font-mono text-muted">{tab.count}</span>
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <span className="font-mono text-[10px] font-semibold uppercase text-muted">Method:</span>
-          {['upi', 'card', 'cash'].map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setPaymentMethod(m)}
-              className={`px-2.5 py-1 rounded-md font-mono text-[11px] font-semibold uppercase border transition cursor-pointer ${
-                paymentMethod === m
-                  ? 'bg-surface border-cobalt text-cobalt'
-                  : 'bg-white border-hairline text-muted hover:text-ink'
-              }`}
-            >
-              {m}
-            </button>
-          ))}
+        <div className="flex items-center gap-2 pb-2">
+          <span className="text-[13px] text-muted">{isStaff ? 'Mark as paid with' : 'Pay with'}</span>
+          <div className="flex gap-1" role="group" aria-label="Payment method">
+            {METHODS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={paymentMethod === m.id}
+                onClick={() => setPaymentMethod(m.id)}
+                className={`seg h-8 px-2.5 ${paymentMethod === m.id ? 'seg-active' : ''}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {msg.text && (
-        <div
-          className={`p-3.5 rounded-xl text-xs font-semibold border ${
-            msg.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-clinical-success'
-              : 'bg-rose-50 border-rose-200 text-clinical-danger'
-          }`}
-        >
-          {msg.text}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="py-16 text-center text-muted text-sm">Loading invoices...</div>
-      ) : filteredInvoices.length === 0 ? (
-        <div className="editorial-card p-12 text-center text-muted text-sm">
-          No invoices found for this filter.
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {filteredInvoices.map((inv) => (
-            <div key={inv.id} className="editorial-card p-6">
-              <div className="flex flex-wrap justify-between items-start gap-4 border-b border-hairline pb-4 mb-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono font-bold text-sm text-ink">{inv.invoice_number}</span>
-                    <span
-                      className={`font-mono px-2.5 py-0.5 rounded text-[10px] font-bold uppercase border ${
-                        inv.status === 'paid'
-                          ? 'bg-emerald-50 text-clinical-success border-emerald-200'
-                          : 'bg-amber-50 text-clinical-warning border-amber-200'
-                      }`}
-                    >
-                      {inv.status}
-                    </span>
-                    {inv.token_code && (
-                      <span className="px-2 py-0.5 rounded bg-cobalt-tint text-cobalt font-mono text-[10px] font-semibold">
-                        Token {inv.token_code}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted mt-1">
-                    Patient: <strong className="text-ink">{inv.patient_name}</strong>{' '}
-                    <span className="font-mono">({inv.patient_code})</span> · {new Date(inv.created_at).toLocaleString()}
-                  </p>
-                </div>
-
-                <div className="text-right">
-                  <p className="font-mono text-[10px] text-muted uppercase font-semibold">Total Amount</p>
-                  <p className="font-mono text-2xl font-bold text-ink">₹{inv.total_amount}</p>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 mb-4">
-                {(inv.items || []).map((item) => (
-                  <div key={item.id} className="flex justify-between text-xs text-ink bg-surface px-3.5 py-2 rounded-lg border border-hairline">
-                    <span>
-                      <strong>{item.description}</strong>{' '}
-                      <span className="text-muted">({item.category_display} × {item.quantity})</span>
-                    </span>
-                    <span className="font-mono font-semibold">₹{item.line_total}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap justify-between items-center gap-3 pt-2">
-                <span className="text-xs text-muted">
-                  {inv.status === 'paid' ? `Paid via ${(inv.payment_method || 'UPI').toUpperCase()}` : inv.notes || 'Pending settlement'}
-                </span>
-                <div className="flex items-center gap-2">
-                  {inv.status === 'unpaid' && (
-                    <button
-                      type="button"
-                      onClick={() => handlePay(inv.id, paymentMethod)}
-                      disabled={payingId === inv.id}
-                      className="px-3.5 py-2 rounded-lg bg-clinical-success hover:opacity-95 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      {payingId === inv.id ? 'Processing...' : `${t('payNow')} (${paymentMethod.toUpperCase()})`}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => clinicalService.downloadInvoicePdf(inv.id, inv.invoice_number)}
-                    className="editorial-btn-secondary py-2 px-3.5"
-                  >
-                    {t('downloadPdf')} ↓
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {showGenModal && isStaff && (
-        <div className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="editorial-card max-w-md w-full p-6 shadow-2xl">
-            <div className="flex justify-between items-center mb-4 pb-3 border-b border-hairline">
-              <h3 className="font-display text-lg font-bold text-ink">Generate Hospital Invoice</h3>
-              <button type="button" onClick={() => setShowGenModal(false)} className="text-muted hover:text-ink text-xl font-bold cursor-pointer">×</button>
-            </div>
-            <form onSubmit={handleGenerate} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Link Today&apos;s OPD Token (Optional)</label>
-                <select
-                  value={genForm.token_id}
-                  onChange={(e) => setGenForm({ ...genForm, token_id: e.target.value })}
-                  className="editorial-input"
-                >
-                  <option value="">-- Optional Token --</option>
-                  {tokens.map((tok) => (
-                    <option key={tok.id} value={tok.id}>
-                      {tok.token_code} — {tok.patient_name} ({tok.doctor_name})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Or Select Patient *</label>
-                <select
-                  required={!genForm.token_id}
-                  value={genForm.patient_id}
-                  onChange={(e) => setGenForm({ ...genForm, patient_id: e.target.value })}
-                  className="editorial-input"
-                >
-                  <option value="">Select Patient</option>
-                  {patients.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.user?.first_name} {p.user?.last_name} ({p.patient_id})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Extra Service</label>
-                  <input
-                    type="text"
-                    value={genForm.extraDesc}
-                    onChange={(e) => setGenForm({ ...genForm, extraDesc: e.target.value })}
-                    placeholder="e.g. ECG / Lab Test"
-                    className="editorial-input text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Amount (INR)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={genForm.extraPrice}
-                    onChange={(e) => setGenForm({ ...genForm, extraPrice: e.target.value })}
-                    placeholder="350"
-                    className="editorial-input text-xs"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Discount (INR)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={genForm.discount_amount}
-                    onChange={(e) => setGenForm({ ...genForm, discount_amount: e.target.value })}
-                    className="editorial-input text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Notes</label>
-                  <input
-                    type="text"
-                    value={genForm.notes}
-                    onChange={(e) => setGenForm({ ...genForm, notes: e.target.value })}
-                    placeholder="Optional note"
-                    className="editorial-input text-xs"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-hairline">
-                <button type="button" onClick={() => setShowGenModal(false)} className="editorial-btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" disabled={submitting} className="editorial-btn-primary px-5">
-                  {submitting ? 'Creating...' : 'Create Invoice'}
-                </button>
-              </div>
-            </form>
+      <div className="card overflow-hidden">
+        {loadError ? (
+          <div className="alert alert-danger m-4">
+            <TriangleAlert size={16} strokeWidth={1.5} className="mt-px shrink-0 text-danger" />
+            <p>
+              Could not load the invoices.{' '}
+              <button type="button" onClick={loadData} className="cursor-pointer font-medium text-cobalt hover:underline">
+                Try again
+              </button>
+            </p>
           </div>
-        </div>
-      )}
+        ) : loading ? (
+          <PageLoader label="Loading invoices" />
+        ) : filteredInvoices.length === 0 ? (
+          <div className="empty-state">
+            <h3 className="text-base font-semibold text-ink">{emptyText[0]}</h3>
+            <p className="mt-1 text-[13px]">{emptyText[1]}</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr>
+                  <th scope="col" className="th">Invoice</th>
+                  <th scope="col" className="th">Patient</th>
+                  <th scope="col" className="th text-right">Items</th>
+                  <th scope="col" className="th text-right">Amount</th>
+                  <th scope="col" className="th">Status</th>
+                  <th scope="col" className="th text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredInvoices.map((inv) => {
+                  const items = inv.items || [];
+                  const paid = inv.status === 'paid';
+                  const open = expandedId === inv.id;
+                  return (
+                    <React.Fragment key={inv.id}>
+                      <tr className={`transition-colors hover:bg-raised/60 ${open ? 'bg-raised/60' : ''}`}>
+                        <td className="td">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedId(open ? null : inv.id)}
+                            aria-expanded={open}
+                            className="flex cursor-pointer items-center gap-1.5 font-mono font-medium text-ink"
+                          >
+                            <ChevronRight
+                              size={14}
+                              strokeWidth={1.5}
+                              className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`}
+                            />
+                            {inv.invoice_number}
+                          </button>
+                          <p className="mt-0.5 pl-5 text-xs text-muted">{formatDateTime(inv.created_at)}</p>
+                        </td>
+
+                        <td className="td">
+                          <p className="font-medium text-ink">{inv.patient_name}</p>
+                          <p className="mt-0.5 font-mono text-xs text-muted">
+                            {inv.patient_code}
+                            {inv.token_code ? ` · token ${inv.token_code}` : ''}
+                          </p>
+                        </td>
+
+                        <td className="td text-right text-muted">{items.length}</td>
+
+                        <td className="td text-right font-medium text-ink">{formatMoney(inv.total_amount)}</td>
+
+                        <td className="td">
+                          <span className={`badge ${paid ? 'badge-success' : 'badge-warning'}`}>{humanize(inv.status)}</span>
+                          {paid && inv.payment_method && (
+                            <p className="mt-0.5 text-xs text-muted">by {methodLabel(inv.payment_method)}</p>
+                          )}
+                        </td>
+
+                        <td className="td text-right">
+                          <div className="flex justify-end gap-2">
+                            {!paid && (
+                              <button
+                                type="button"
+                                onClick={() => handlePay(inv)}
+                                disabled={payingId === inv.id}
+                                className="btn btn-primary btn-sm"
+                              >
+                                {payingId === inv.id ? 'Saving…' : isStaff ? 'Mark as paid' : 'Pay now'}
+                              </button>
+                            )}
+                            <button type="button" onClick={() => handleDownload(inv)} className="btn btn-secondary btn-sm">
+                              <Download size={14} strokeWidth={1.5} />
+                              Receipt
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {open && (
+                        <tr className="bg-raised/60">
+                          <td className="px-5 pb-4 pt-1" colSpan={6}>
+                            {items.length === 0 ? (
+                              <p className="py-1 text-[13px] text-muted">This invoice has no line items.</p>
+                            ) : (
+                              items.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex items-baseline justify-between gap-4 border-b border-hairline py-2 text-[13px] last:border-b-0"
+                                >
+                                  <span className="text-ink">
+                                    {item.description}
+                                    <span className="text-muted">
+                                      {' '}
+                                      · {item.category_display || humanize(item.category)} × {item.quantity}
+                                    </span>
+                                  </span>
+                                  <span className="shrink-0 text-ink">{formatMoney(item.line_total)}</span>
+                                </div>
+                              ))
+                            )}
+                            {inv.notes && <p className="mt-2 text-[13px] text-muted">Note: {inv.notes}</p>}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

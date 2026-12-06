@@ -4,57 +4,51 @@
  * Root Application Component with React Router and Role-Based Route Protection.
  */
 
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { LanguageProvider } from './context/LanguageContext';
 
-// Auth & Public Overview Pages
+// Screens in the entry bundle: the public site and the first page of sign-in.
 import HospitalOverview from './pages/public/HospitalOverview';
 import Login from './pages/Login';
-import Register from './pages/Register';
-import ForgotPassword from './pages/ForgotPassword';
-import ResetPassword from './pages/ResetPassword';
+import NotFound from './pages/NotFound';
 
-// Role Dashboards
-import PatientDashboard from './pages/patient/PatientDashboard';
-import DoctorDashboard from './pages/doctor/DoctorDashboard';
-import AdminDashboard from './pages/admin/AdminDashboard';
-import ReceptionDashboard from './pages/reception/ReceptionDashboard';
+// Every other page is fetched when it is opened, so the first load stays small.
+const Register = lazy(() => import('./pages/Register'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const PatientDashboard = lazy(() => import('./pages/patient/PatientDashboard'));
+const DoctorDashboard = lazy(() => import('./pages/doctor/DoctorDashboard'));
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
+const ReceptionDashboard = lazy(() => import('./pages/reception/ReceptionDashboard'));
+const AdminDoctorManagement = lazy(() => import('./pages/admin/AdminDoctorManagement'));
+const DoctorList = lazy(() => import('./pages/patient/DoctorList'));
+const MyTokens = lazy(() => import('./pages/patient/MyTokens'));
+const BookTokenPage = lazy(() => import('./pages/patient/BookTokenPage'));
+const BookSlotCheckoutPage = lazy(() => import('./pages/patient/BookSlotCheckoutPage'));
+const PatientJourneyPage = lazy(() => import('./pages/patient/PatientJourneyPage'));
+const PublicDisplayScreen = lazy(() => import('./pages/public/PublicDisplayScreen'));
+const BedManagementDashboard = lazy(() => import('./pages/beds/BedManagementDashboard'));
+const BloodStockDashboard = lazy(() => import('./pages/bloodbank/BloodStockDashboard'));
+const DonorRegistrationPage = lazy(() => import('./pages/bloodbank/DonorRegistrationPage'));
+const BloodRequestPage = lazy(() => import('./pages/bloodbank/BloodRequestPage'));
+const MedicalRecordsPage = lazy(() => import('./pages/records/MedicalRecordsPage'));
+const CreateRecordPage = lazy(() => import('./pages/records/CreateRecordPage'));
+const BillingPage = lazy(() => import('./pages/billing/BillingPage'));
+const GenerateInvoicePage = lazy(() => import('./pages/billing/GenerateInvoicePage'));
 
-// Module Management, Workflows & Dedicated Section Pages
-import AdminDoctorManagement from './pages/admin/AdminDoctorManagement';
-import DoctorList from './pages/patient/DoctorList';
-import MyTokens from './pages/patient/MyTokens';
-import BookTokenPage from './pages/patient/BookTokenPage';
-import BookSlotCheckoutPage from './pages/patient/BookSlotCheckoutPage';
-import PatientJourneyPage from './pages/patient/PatientJourneyPage';
-import PublicDisplayScreen from './pages/public/PublicDisplayScreen';
-import BedManagementDashboard from './pages/beds/BedManagementDashboard';
-import BloodStockDashboard from './pages/bloodbank/BloodStockDashboard';
-import DonorRegistrationPage from './pages/bloodbank/DonorRegistrationPage';
-import BloodRequestPage from './pages/bloodbank/BloodRequestPage';
-import MedicalRecordsPage from './pages/records/MedicalRecordsPage';
-import CreateRecordPage from './pages/records/CreateRecordPage';
-import BillingPage from './pages/billing/BillingPage';
-import GenerateInvoicePage from './pages/billing/GenerateInvoicePage';
-
-// Route Guard & Global Banners
+// Route Guard & Shared Page Chrome
 import ProtectedRoute from './components/common/ProtectedRoute';
-import ColdStartBanner from './components/common/ColdStartBanner';
+import PageLoader from './components/common/PageLoader';
+import ErrorBoundary from './components/common/ErrorBoundary';
 
 // Helper component that redirects /dashboard to role-specific dashboard
 const RoleDispatcher = () => {
   const { user, isAuthenticated, loading, getDashboardPath } = useAuth();
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600"></div>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Checking your session" />;
 
   if (!isAuthenticated || !user) {
     return <Navigate to="/login" replace />;
@@ -63,14 +57,26 @@ const RoleDispatcher = () => {
   return <Navigate to={getDashboardPath(user.role)} replace />;
 };
 
+// Starts each page from the top when moving between routes
+const ScrollToTop = () => {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+};
+
 function App() {
   return (
     <LanguageProvider>
       <ToastProvider>
         <AuthProvider>
           <BrowserRouter>
-            <ColdStartBanner />
-            <Routes>
+            <ScrollToTop />
+            <ErrorBoundary>
+              {/* A page's code is fetched on first visit; the loader covers that moment */}
+              <Suspense fallback={<PageLoader label="Loading page" />}>
+              <Routes>
               {/* Public Hospital Overview & Authentication Routes */}
               <Route path="/" element={<HospitalOverview />} />
               <Route path="/login" element={<Login />} />
@@ -156,9 +162,11 @@ function App() {
                 <Route path="/billing/new" element={<GenerateInvoicePage />} />
               </Route>
 
-              {/* Default Fallback Route */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+              {/* Unknown addresses get a real 404 page */}
+              <Route path="*" element={<NotFound />} />
+              </Routes>
+              </Suspense>
+            </ErrorBoundary>
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>

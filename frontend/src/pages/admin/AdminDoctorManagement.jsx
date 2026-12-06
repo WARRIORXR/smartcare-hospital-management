@@ -1,24 +1,36 @@
 /**
  * src/pages/admin/AdminDoctorManagement.jsx
  * -----------------------------------------
- * Admin Governance Directory for Doctors, Outpatient Clinics (Departments),
- * and Non-Doctor RBAC Accounts — aligned with Paper Screen 23.
+ * Administrator directory of doctors, departments (the outpatient clinics)
+ * and staff accounts, with each clinic's fee and visit length.
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Navigate } from 'react-router-dom';
+import { Search } from 'lucide-react';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import Modal from '../../components/common/Modal';
 import { useAuth } from '../../context/AuthContext';
 import hospitalService from '../../services/hospitalService';
+import PageLoader from '../../components/common/PageLoader';
+import { useToast } from '../../context/ToastContext';
+import { apiErrorMessage } from '../../services/api';
 
-const ROLE_BADGE_CLASSES = {
-  reception: 'bg-cobalt-tint text-cobalt',
-  bloodbank_staff: 'bg-rose-50 text-clinical-danger',
-  admin: 'bg-ink text-white',
-  doctor: 'bg-emerald-50 text-clinical-success',
+const ROLE_LABELS = {
+  reception: 'Reception',
+  bloodbank_staff: 'Blood bank',
+  admin: 'Administrator',
+  doctor: 'Doctor',
 };
+
+const roleLabel = (role) => ROLE_LABELS[role] || role;
+
+const FIELD = 'space-y-4';
+const CHECK = 'flex cursor-pointer items-center gap-2 text-sm text-ink';
 
 const AdminDoctorManagement = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState('doctors'); // 'doctors' | 'departments' | 'staff'
   const [searchQuery, setSearchQuery] = useState('');
@@ -27,9 +39,10 @@ const AdminDoctorManagement = () => {
   const [doctors, setDoctors] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [staffList, setStaffList] = useState([]);
-  const [leaves, setLeaves] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [alert, setAlert] = useState({ type: '', message: '' });
+  const [loadError, setLoadError] = useState(false);
+  // { kind: 'department' | 'doctor', item } while a delete is awaiting confirmation
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   // Modal states
   const [showDeptModal, setShowDeptModal] = useState(false);
@@ -62,7 +75,7 @@ const AdminDoctorManagement = () => {
     qualification: '',
     experience_years: 0,
     consultation_fee: 500,
-    room_number: 'Room 101',
+    room_number: '',
     avg_consult_minutes: 15,
     available_days: 'Mon,Tue,Wed,Thu,Fri',
     is_available: true,
@@ -70,27 +83,21 @@ const AdminDoctorManagement = () => {
 
   const isAuthorizedAdmin = Boolean(isAuthenticated && user && (user.role === 'admin' || user.is_staff));
 
-  const showAlert = (type, message) => {
-    setAlert({ type, message });
-    setTimeout(() => setAlert({ type: '', message: '' }), 4000);
-  };
-
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [deptData, docData, staffData, leavesData] = await Promise.all([
+      setLoadError(false);
+      const [deptData, docData, staffData] = await Promise.all([
         hospitalService.getDepartments(true),
         hospitalService.getDoctors(),
         hospitalService.getStaffList().catch(() => []),
-        hospitalService.getLeaves().catch(() => []),
       ]);
       setDepartments(Array.isArray(deptData) ? deptData : deptData?.results || []);
       setDoctors(Array.isArray(docData) ? docData : docData?.results || []);
       setStaffList(Array.isArray(staffData) ? staffData : staffData?.results || []);
-      setLeaves(Array.isArray(leavesData) ? leavesData : leavesData?.results || []);
     } catch (err) {
       console.error('Failed to load directory data', err);
-      showAlert('error', 'Failed to fetch departments, doctors, or staff.');
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -102,7 +109,7 @@ const AdminDoctorManagement = () => {
   }, [isAuthorizedAdmin, loadData]);
 
   if (authLoading) {
-    return <div className="p-8 text-center text-muted text-sm">Checking authorization...</div>;
+    return <PageLoader />;
   }
   if (!isAuthorizedAdmin) {
     return <Navigate to="/dashboard" replace />;
@@ -130,26 +137,25 @@ const AdminDoctorManagement = () => {
     try {
       if (editingDept) {
         await hospitalService.updateDepartment(editingDept.id, deptForm);
-        showAlert('success', `Department "${deptForm.name}" updated cleanly.`);
+        showToast(`${deptForm.name.trim()} updated.`, 'success');
       } else {
         await hospitalService.createDepartment(deptForm);
-        showAlert('success', `Department "${deptForm.name}" created cleanly.`);
+        showToast(`${deptForm.name.trim()} added.`, 'success');
       }
       setShowDeptModal(false);
       loadData();
-    } catch {
-      showAlert('error', 'Failed to save department. Check if name is unique.');
+    } catch (err) {
+      showToast(apiErrorMessage(err, 'Could not save the department. Check that the name is not already in use.'), 'error');
     }
   };
 
   const handleDeleteDept = async (dept) => {
-    if (!window.confirm(`Delete department "${dept.name}"?`)) return;
     try {
       await hospitalService.deleteDepartment(dept.id);
-      showAlert('success', `Department "${dept.name}" removed.`);
+      showToast(`${dept.name} removed.`, 'success');
       loadData();
-    } catch {
-      showAlert('error', 'Could not delete department.');
+    } catch (err) {
+      showToast(apiErrorMessage(err, 'Could not delete the department.'), 'error');
     }
   };
 
@@ -165,10 +171,10 @@ const AdminDoctorManagement = () => {
       phone: '',
       department: departments.length > 0 ? departments[0].id : '',
       specialization: '',
-      qualification: 'MBBS, MD',
-      experience_years: 3,
+      qualification: '',
+      experience_years: 0,
       consultation_fee: 500,
-      room_number: 'Room 101',
+      room_number: '',
       avg_consult_minutes: 15,
       available_days: 'Mon,Tue,Wed,Thu,Fri',
       is_available: true,
@@ -190,7 +196,7 @@ const AdminDoctorManagement = () => {
       qualification: doc.qualification || '',
       experience_years: doc.experience_years || 0,
       consultation_fee: doc.consultation_fee || 500,
-      room_number: doc.room_number || 'Room 101',
+      room_number: doc.room_number || '',
       avg_consult_minutes: doc.avg_consult_minutes || 15,
       available_days: doc.available_days || 'Mon,Tue,Wed,Thu,Fri',
       is_available: doc.is_available,
@@ -205,32 +211,25 @@ const AdminDoctorManagement = () => {
         const payload = { ...doctorForm };
         if (!payload.password) delete payload.password;
         await hospitalService.updateDoctor(editingDoctor.id, payload);
-        showAlert('success', `Dr. ${doctorForm.first_name} ${doctorForm.last_name} updated cleanly.`);
+        showToast(`Dr. ${doctorForm.first_name.trim()} ${doctorForm.last_name.trim()} updated.`, 'success');
       } else {
         await hospitalService.createDoctor(doctorForm);
-        showAlert('success', `Dr. ${doctorForm.first_name} ${doctorForm.last_name} added to roster.`);
+        showToast(`Dr. ${doctorForm.first_name.trim()} ${doctorForm.last_name.trim()} added.`, 'success');
       }
       setShowDoctorModal(false);
       loadData();
     } catch (err) {
-      const data = err?.response?.data;
-      const msg =
-        data?.password?.[0] ||
-        data?.non_field_errors?.[0] ||
-        data?.detail ||
-        'Failed to save doctor. Verify unique username and strong password.';
-      showAlert('error', msg);
+      showToast(apiErrorMessage(err, 'Could not save the doctor. Check the username and password.'), 'error');
     }
   };
 
   const handleDeleteDoctor = async (doc) => {
-    if (!window.confirm(`Delete ${doc.doctor_name}? This also removes their login credentials.`)) return;
     try {
       await hospitalService.deleteDoctor(doc.id);
-      showAlert('success', `${doc.doctor_name} deleted.`);
+      showToast(`${doc.doctor_name} removed.`, 'success');
       loadData();
-    } catch {
-      showAlert('error', 'Could not delete doctor.');
+    } catch (err) {
+      showToast(apiErrorMessage(err, 'Could not delete the doctor.'), 'error');
     }
   };
 
@@ -253,29 +252,22 @@ const AdminDoctorManagement = () => {
     try {
       setStaffSaving(true);
       await hospitalService.createStaffAccount(staffForm);
-      showAlert('success', `Staff account @${staffForm.username} (${staffForm.role}) provisioned cleanly.`);
+      showToast(`Account for ${staffForm.first_name.trim()} ${staffForm.last_name.trim()} created.`, 'success');
       setShowStaffModal(false);
+      setActiveTab('staff');
       await loadData();
     } catch (err) {
-      const data = err?.response?.data;
-      const msg =
-        data?.password?.[0] ||
-        data?.non_field_errors?.[0] ||
-        data?.email?.[0] ||
-        data?.username?.[0] ||
-        data?.detail ||
-        'Could not create staff account. Ensure password is strong (8+ chars, upper/lower/number).';
-      showAlert('error', msg);
+      showToast(apiErrorMessage(err, 'Could not create the account. Check the username, email and password.'), 'error');
     } finally {
       setStaffSaving(false);
     }
   };
 
-  // Derived analytics & search filtering
+  // Derived counts and search filtering
   const availableDoctorsCount = doctors.filter((d) => d.is_available).length;
   const activeDeptsCount = departments.filter((d) => d.is_active).length;
+  const onLeaveCount = doctors.filter((d) => Array.isArray(d.upcoming_leaves) && d.upcoming_leaves.length > 0).length;
   const staffAccounts = staffList.filter((u) => u.role !== 'patient');
-  const nonDoctorStaff = staffAccounts.filter((u) => u.role !== 'doctor');
 
   const q = searchQuery.trim().toLowerCase();
   const filteredDoctors = !q
@@ -306,745 +298,695 @@ const AdminDoctorManagement = () => {
           (u.role || '').toLowerCase().includes(q)
       );
 
+  const tabs = [
+    { id: 'doctors', label: 'Doctors', count: doctors.length },
+    { id: 'departments', label: 'Departments', count: departments.length },
+    { id: 'staff', label: 'Staff accounts', count: staffAccounts.length },
+  ];
+
+  const searchText = {
+    doctors: 'Search a doctor, room or department',
+    departments: 'Search a department',
+    staff: 'Search an account',
+  }[activeTab];
+
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-5">
-      {/* Header Strip */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center pb-5 border-b border-hairline gap-4">
-        <div className="space-y-1">
-          <span className="editorial-eyebrow">Hospital Directory · Clinical Governance</span>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">
-            Staff, Doctors &amp; Department Clinics
-          </h1>
-          <p className="text-xs sm:text-sm text-muted">
-            Provision medical specialists, manage outpatient clinics, and audit front-desk &amp; blood bank RBAC roles.
-          </p>
+    <div className="page space-y-6 py-8">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Staff and clinics</h1>
+          <p className="page-desc">Doctors, departments and staff accounts, with each clinic's fee and visit length.</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button type="button" onClick={openAddDept} className="editorial-btn-secondary">
-            + Add Department
+        <div className="page-actions">
+          <button type="button" onClick={openAddDept} className="btn btn-secondary">
+            Add department
           </button>
-          <button
-            type="button"
-            onClick={activeTab === 'staff' ? openAddStaff : openAddDoctor}
-            className="editorial-btn-primary"
-          >
-            {activeTab === 'staff' ? '+ Provision Staff Role' : '+ Provision Doctor / Staff'}
-          </button>
+          {activeTab === 'staff' ? (
+            <button type="button" onClick={openAddStaff} className="btn btn-primary">
+              Add staff account
+            </button>
+          ) : (
+            <button type="button" onClick={openAddDoctor} className="btn btn-primary">
+              Add doctor
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Alert Banner */}
-      {alert.message && (
-        <div
-          className={`p-3.5 rounded-xl text-xs font-semibold border flex items-center justify-between ${
-            alert.type === 'success'
-              ? 'bg-emerald-50 text-clinical-success border-emerald-200'
-              : 'bg-rose-50 text-clinical-danger border-rose-200'
-          }`}
-        >
-          <span>{alert.message}</span>
-          <button
-            type="button"
-            onClick={() => setAlert({ type: '', message: '' })}
-            className="font-bold text-muted hover:text-ink cursor-pointer"
-          >
-            ×
-          </button>
+      <div className="stat-row">
+        <div className="stat">
+          <p className="stat-label">Doctors</p>
+          <p className="stat-value">{doctors.length}</p>
+          <p className="stat-hint">{availableDoctorsCount} on duty</p>
         </div>
-      )}
-
-      {/* 4-Card Governance KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="editorial-card px-4 py-3.5 flex items-center justify-between">
-          <span className="text-xs font-medium text-muted">On-Duty Specialists</span>
-          <span className="font-mono text-sm font-bold text-cobalt">
-            {availableDoctorsCount} / {doctors.length} Active
-          </span>
+        <div className="stat">
+          <p className="stat-label">On leave</p>
+          <p className={`stat-value ${onLeaveCount > 0 ? 'text-warning' : ''}`}>{onLeaveCount}</p>
+          <p className="stat-hint">with a leave recorded</p>
         </div>
-        <div className="rounded-xl px-4 py-3.5 flex items-center justify-between bg-emerald-50 border border-emerald-200">
-          <span className="text-xs font-semibold text-clinical-success">Outpatient Clinics</span>
-          <span className="font-mono text-sm font-bold text-clinical-success">
-            {activeDeptsCount} Depts Live
-          </span>
+        <div className="stat">
+          <p className="stat-label">Departments</p>
+          <p className="stat-value">{departments.length}</p>
+          <p className="stat-hint">{activeDeptsCount} open for booking</p>
         </div>
-        <div className="editorial-card px-4 py-3.5 flex items-center justify-between">
-          <span className="text-xs font-medium text-muted">Support Staff Accounts</span>
-          <span className="font-mono text-sm font-bold text-ink">
-            {nonDoctorStaff.length} Provisioned
-          </span>
-        </div>
-        <div className="rounded-xl px-4 py-3.5 flex items-center justify-between bg-amber-50 border border-amber-200">
-          <span className="text-xs font-semibold text-clinical-warning">Upcoming CME Leaves</span>
-          <span className="font-mono text-sm font-bold text-clinical-warning">
-            {leaves.length} Scheduled
-          </span>
+        <div className="stat">
+          <p className="stat-label">Staff accounts</p>
+          <p className="stat-value">{staffAccounts.length}</p>
         </div>
       </div>
 
-      {/* Main 2-Column Split Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6 items-start">
-        {/* Left Directory Card */}
-        <div className="bg-canvas rounded-2xl border border-hairline overflow-hidden">
-          <div className="p-4 sm:px-5 border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
+      <div className="card overflow-hidden">
+        <div className="card-header gap-4">
+          <div role="tablist" aria-label="Directory" className="tabs flex-1">
+            {tabs.map((tab) => (
               <button
+                key={tab.id}
                 type="button"
-                onClick={() => setActiveTab('doctors')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
-                  activeTab === 'doctors'
-                    ? 'bg-cobalt-tint text-cobalt font-bold'
-                    : 'text-muted hover:text-ink font-medium'
-                }`}
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`tab ${activeTab === tab.id ? 'tab-active' : ''}`}
               >
-                Doctors Directory ({doctors.length})
+                {tab.label}
+                <span className="font-mono text-muted">{tab.count}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('departments')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
-                  activeTab === 'departments'
-                    ? 'bg-cobalt-tint text-cobalt font-bold'
-                    : 'text-muted hover:text-ink font-medium'
-                }`}
-              >
-                Departments ({departments.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('staff')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
-                  activeTab === 'staff'
-                    ? 'bg-cobalt-tint text-cobalt font-bold'
-                    : 'text-muted hover:text-ink font-medium'
-                }`}
-              >
-                Staff Accounts ({staffAccounts.length})
-              </button>
-            </div>
-
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search doctor, room, dept..."
-              className="editorial-input py-1.5 px-3 text-xs sm:w-60 bg-surface"
-            />
+            ))}
           </div>
 
-          {loading ? (
-            <div className="flex justify-center items-center py-16">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cobalt" />
-            </div>
-          ) : activeTab === 'doctors' ? (
-            filteredDoctors.length === 0 ? (
-              <div className="text-center py-14 px-6">
-                <p className="text-sm font-medium text-muted">No specialists match your current filter.</p>
-                <button type="button" onClick={openAddDoctor} className="mt-3 editorial-btn-primary">
-                  + Add Specialist Doctor
-                </button>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-hairline text-left text-sm">
-                  <thead className="bg-surface text-muted font-mono uppercase text-[10px] tracking-wider font-bold">
-                    <tr>
-                      <th className="px-5 py-3">Specialist &amp; Room</th>
-                      <th className="px-4 py-3">Department</th>
-                      <th className="px-4 py-3">Qualification</th>
-                      <th className="px-4 py-3">Fee / Wait</th>
-                      <th className="px-4 py-3">Roster</th>
-                      <th className="px-5 py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-hairline">
-                    {filteredDoctors.map((doc) => {
-                      const hasLeave = Array.isArray(doc.upcoming_leaves) && doc.upcoming_leaves.length > 0;
-                      return (
-                        <tr key={doc.id} className="hover:bg-surface/60 transition">
-                          <td className="px-5 py-3.5 whitespace-nowrap">
-                            <div className="font-display text-[13px] font-bold text-ink">{doc.doctor_name}</div>
-                            <div className="font-mono text-[11px] text-muted mt-0.5">
-                              @{doc.username} · {doc.room_number || 'Room 101'}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <span className="inline-flex px-2.5 py-1 text-[11px] font-semibold rounded-full bg-cobalt-tint text-cobalt">
-                              {doc.department_name || 'General'}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <div className="text-xs font-medium text-ink">{doc.qualification || 'MBBS, MD'}</div>
-                            <div className="text-[11px] text-muted mt-0.5">
-                              {doc.experience_years || 0} yrs exp{doc.specialization ? ` · ${doc.specialization}` : ''}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <div className="font-mono text-xs font-bold text-ink">₹{doc.consultation_fee}</div>
-                            <div className="font-mono text-[10px] text-muted mt-0.5">
-                              {doc.avg_consult_minutes || 15}m avg
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            {hasLeave ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-clinical-warning">
-                                <span className="w-1.5 h-1.5 rounded-full bg-clinical-warning" />
-                                CME Leave
-                              </span>
-                            ) : doc.is_available ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-clinical-success">
-                                <span className="w-1.5 h-1.5 rounded-full bg-clinical-success" />
-                                On Duty
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-surface text-muted border border-hairline">
-                                <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                                Off Duty
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => openEditDoctor(doc)}
-                                className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-hairline bg-canvas text-ink hover:bg-surface transition cursor-pointer whitespace-nowrap"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteDoctor(doc)}
-                                className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-rose-200 bg-rose-50 text-clinical-danger hover:bg-rose-100 transition cursor-pointer whitespace-nowrap"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )
-          ) : activeTab === 'departments' ? (
-            <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredDepartments.map((dept) => (
-                <div key={dept.id} className="p-4 rounded-xl border border-hairline bg-canvas flex flex-col justify-between gap-4">
-                  <div className="space-y-2">
-                    <div className="flex justify-between items-start gap-2">
-                      <h3 className="font-display text-sm font-bold text-ink">{dept.name}</h3>
-                      <span
-                        className={`font-mono text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
-                          dept.is_active ? 'bg-emerald-50 text-clinical-success' : 'bg-surface text-muted'
-                        }`}
-                      >
-                        {dept.is_active ? 'Active' : 'Inactive'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted">{dept.description || 'Outpatient clinical specialty wing.'}</p>
-                  </div>
-                  <div className="pt-3 border-t border-hairline flex items-center justify-between">
-                    <span className="font-mono text-[11px] font-bold text-cobalt bg-cobalt-tint px-2 py-0.5 rounded">
-                      {dept.doctor_count || 0} DOC
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditDept(dept)}
-                        className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-hairline bg-surface text-ink hover:bg-canvas transition cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteDept(dept)}
-                        className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-rose-50 text-clinical-danger hover:bg-rose-100 transition cursor-pointer"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
+          <div className="relative">
+            <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+            <input
+              type="search"
+              aria-label={searchText}
+              placeholder="Search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="input h-8 w-44 pl-9 text-[13px] [&::-webkit-search-cancel-button]:appearance-none"
+            />
+          </div>
+        </div>
+
+        {loadError ? (
+          <div className="empty-state">
+            <p className="text-[13px]">
+              Could not load the directory.{' '}
+              <button type="button" onClick={loadData} className="cursor-pointer font-medium text-cobalt hover:underline">
+                Try again
+              </button>
+            </p>
+          </div>
+        ) : loading ? (
+          <PageLoader label="Loading the directory" />
+        ) : activeTab === 'doctors' ? (
+          filteredDoctors.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="text-base font-semibold text-ink">{q ? 'No doctor matches' : 'No doctors yet'}</h3>
+              <p className="mt-1 text-[13px]">{q ? 'Try another name, room or department.' : 'Add the first doctor to the directory.'}</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-hairline text-left text-sm">
-                <thead className="bg-surface text-muted font-mono uppercase text-[10px] tracking-wider font-bold">
+              <table className="w-full text-left text-xs">
+                <thead>
                   <tr>
-                    <th className="px-5 py-3">Username</th>
-                    <th className="px-4 py-3">Full Name</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-5 py-3">Contact</th>
+                    <th scope="col" className="th">Doctor</th>
+                    <th scope="col" className="th">Department</th>
+                    <th scope="col" className="th">Qualification</th>
+                    <th scope="col" className="th text-right">Fee</th>
+                    <th scope="col" className="th text-right">Visit</th>
+                    <th scope="col" className="th">Status</th>
+                    <th scope="col" className="th text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-hairline">
-                  {filteredStaff.map((member) => (
-                    <tr key={member.id} className="hover:bg-surface/60 transition">
-                      <td className="px-5 py-3.5 font-mono text-xs font-bold text-ink">@{member.username}</td>
-                      <td className="px-4 py-3.5 text-xs font-semibold text-ink">
-                        {member.first_name || member.last_name
-                          ? `${member.first_name} ${member.last_name}`.trim()
-                          : member.username}
+                <tbody>
+                  {filteredDoctors.map((doc) => {
+                    const hasLeave = Array.isArray(doc.upcoming_leaves) && doc.upcoming_leaves.length > 0;
+                    return (
+                      <tr key={doc.id} className="transition-colors hover:bg-raised/60">
+                        <td className="td whitespace-nowrap">
+                          <p className="text-sm font-medium text-ink">{doc.doctor_name}</p>
+                          <p className="mt-0.5 text-xs text-muted">
+                            {doc.room_number || 'No room assigned'}
+                            {doc.specialization ? ` · ${doc.specialization}` : ''}
+                          </p>
+                        </td>
+                        <td className="td text-ink">{doc.department_name || <span className="text-muted">Not assigned</span>}</td>
+                        <td className="td">
+                          <p className="text-ink">{doc.qualification || <span className="text-muted">Not recorded</span>}</p>
+                          {doc.experience_years ? <p className="mt-0.5 text-xs text-muted">{doc.experience_years} years of practice</p> : null}
+                        </td>
+                        <td className="td text-right font-mono text-ink">₹{doc.consultation_fee ?? '—'}</td>
+                        <td className="td text-right font-mono text-ink">{doc.avg_consult_minutes ?? '—'} min</td>
+                        <td className="td whitespace-nowrap">
+                          {hasLeave ? (
+                            <span className="badge badge-warning">On leave</span>
+                          ) : doc.is_available ? (
+                            <span className="badge badge-success">On duty</span>
+                          ) : (
+                            <span className="badge badge-neutral">Off duty</span>
+                          )}
+                        </td>
+                        <td className="td text-right">
+                          <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => openEditDoctor(doc)} className="btn btn-secondary btn-sm">
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget({ kind: 'doctor', item: doc })}
+                              className="btn btn-danger-quiet btn-sm"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : activeTab === 'departments' ? (
+          filteredDepartments.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="text-base font-semibold text-ink">{q ? 'No department matches' : 'No departments yet'}</h3>
+              <p className="mt-1 text-[13px]">{q ? 'Try another name.' : 'Add the first department to the directory.'}</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th scope="col" className="th">Department</th>
+                    <th scope="col" className="th text-right">Doctors</th>
+                    <th scope="col" className="th">Status</th>
+                    <th scope="col" className="th text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredDepartments.map((dept) => (
+                    <tr key={dept.id} className="transition-colors hover:bg-raised/60">
+                      <td className="td">
+                        <p className="text-sm font-medium text-ink">{dept.name}</p>
+                        {dept.description && <p className="mt-0.5 max-w-xl text-xs text-muted">{dept.description}</p>}
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span
-                          className={`font-mono px-2.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            ROLE_BADGE_CLASSES[member.role] || 'bg-surface text-ink'
-                          }`}
-                        >
-                          {member.role?.replace('_', ' ')}
-                        </span>
+                      <td className="td text-right font-mono text-ink">{dept.doctor_count ?? 0}</td>
+                      <td className="td">
+                        {dept.is_active ? (
+                          <span className="badge badge-success">Open for booking</span>
+                        ) : (
+                          <span className="badge badge-neutral">Closed</span>
+                        )}
                       </td>
-                      <td className="px-5 py-3.5 text-xs text-muted">
-                        {member.email || 'No email'} {member.phone ? `· ${member.phone}` : ''}
+                      <td className="td text-right">
+                        <div className="flex justify-end gap-2">
+                          <button type="button" onClick={() => openEditDept(dept)} className="btn btn-secondary btn-sm">
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget({ kind: 'department', item: dept })}
+                            className="btn btn-danger-quiet btn-sm"
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          )}
-        </div>
-
-        {/* Right Clinics & RBAC Sidebar */}
-        <aside className="space-y-4">
-          <div className="bg-canvas rounded-2xl border border-hairline p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-sm font-bold text-ink">
-                Outpatient Clinics ({departments.length})
-              </h2>
-              <span className="font-mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-clinical-success uppercase">
-                All Active
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              {departments.slice(0, 6).map((dept, idx) => (
-                <button
-                  key={dept.id}
-                  type="button"
-                  onClick={() => openEditDept(dept)}
-                  className={`w-full text-left flex items-center justify-between gap-2 p-2.5 rounded-xl border border-hairline transition cursor-pointer hover:border-cobalt/40 ${
-                    idx === 0 ? 'bg-surface' : 'bg-canvas'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-ink truncate">{dept.name}</div>
-                    <div className="text-[11px] text-muted truncate">
-                      {dept.description || 'Specialist OPD Clinic'}
-                    </div>
-                  </div>
-                  <span className="font-mono text-[10px] font-bold px-2 py-1 rounded-md bg-cobalt-tint text-cobalt shrink-0">
-                    {dept.doctor_count || 0} DOC
-                  </span>
-                </button>
-              ))}
-            </div>
+          )
+        ) : filteredStaff.length === 0 ? (
+          <div className="empty-state">
+            <h3 className="text-base font-semibold text-ink">{q ? 'No account matches' : 'No staff accounts yet'}</h3>
+            <p className="mt-1 text-[13px]">{q ? 'Try another name or role.' : 'Add the first staff account.'}</p>
           </div>
-
-          <div className="bg-surface rounded-2xl border border-hairline p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-sm font-bold text-ink">Non-Doctor RBAC Accounts</h2>
-              <button
-                type="button"
-                onClick={openAddStaff}
-                className="text-xs font-bold text-cobalt hover:underline cursor-pointer"
-              >
-                + Provision
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {nonDoctorStaff.length === 0 ? (
-                <p className="text-xs text-muted">No support staff accounts found.</p>
-              ) : (
-                nonDoctorStaff.slice(0, 5).map((member) => (
-                  <div
-                    key={member.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-hairline bg-canvas"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-ink truncate">
-                        {member.full_name || member.username}
-                      </div>
-                      <div className="font-mono text-[11px] text-muted truncate">@{member.username}</div>
-                    </div>
-                    <span
-                      className={`font-mono text-[10px] font-bold px-2 py-1 rounded-md uppercase shrink-0 ${
-                        ROLE_BADGE_CLASSES[member.role] || 'bg-cobalt-tint text-cobalt'
-                      }`}
-                    >
-                      {member.role === 'bloodbank_staff' ? 'Blood Bank' : member.role}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr>
+                  <th scope="col" className="th">Username</th>
+                  <th scope="col" className="th">Name</th>
+                  <th scope="col" className="th">Role</th>
+                  <th scope="col" className="th">Contact</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredStaff.map((member) => (
+                  <tr key={member.id} className="transition-colors hover:bg-raised/60">
+                    <td className="td font-mono text-ink">@{member.username}</td>
+                    <td className="td text-ink">
+                      {member.first_name || member.last_name
+                        ? `${member.first_name} ${member.last_name}`.trim()
+                        : <span className="text-muted">Not recorded</span>}
+                    </td>
+                    <td className="td">
+                      <span className={`badge ${member.role === 'admin' ? 'badge-solid-ink' : 'badge-neutral'}`}>
+                        {roleLabel(member.role)}
+                      </span>
+                    </td>
+                    <td className="td text-ink">
+                      {member.email || <span className="text-muted">No email</span>}
+                      {member.phone && <span className="text-muted"> · {member.phone}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </aside>
+        )}
       </div>
 
       {/* ─── MODAL: ADD / EDIT DEPARTMENT ─── */}
-      {showDeptModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-ink/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-canvas rounded-2xl max-w-md w-full p-6 shadow-xl border border-hairline space-y-4">
-            <h3 className="font-display text-lg font-bold text-ink">
-              {editingDept ? 'Edit Clinical Department' : 'Add Outpatient Department'}
-            </h3>
-            <form onSubmit={handleSaveDept} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Department Name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Cardiology, Neurology, Orthopedics"
-                  value={deptForm.name}
-                  onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
-                  className="editorial-input"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Clinic Scope / Description</label>
-                <textarea
-                  rows="3"
-                  placeholder="Short summary of services & OPD room locations..."
-                  value={deptForm.description}
-                  onChange={(e) => setDeptForm({ ...deptForm, description: e.target.value })}
-                  className="editorial-input"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="dept_active"
-                  checked={deptForm.is_active}
-                  onChange={(e) => setDeptForm({ ...deptForm, is_active: e.target.checked })}
-                  className="h-4 w-4 text-cobalt rounded"
-                />
-                <label htmlFor="dept_active" className="text-xs font-medium text-ink">
-                  Active (available for OPD appointment booking)
-                </label>
-              </div>
-
-              <div className="pt-3 border-t border-hairline flex justify-end gap-2">
-                <button type="button" onClick={() => setShowDeptModal(false)} className="editorial-btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="editorial-btn-primary">
-                  {editingDept ? 'Update Department' : 'Create Department'}
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={showDeptModal}
+        onClose={() => setShowDeptModal(false)}
+        title={editingDept ? `Edit ${editingDept.name}` : 'Add a department'}
+        footer={
+          <>
+            <button type="button" onClick={() => setShowDeptModal(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="dept-form" className="btn btn-primary">
+              {editingDept ? 'Save' : 'Add department'}
+            </button>
+          </>
+        }
+      >
+        <form id="dept-form" onSubmit={handleSaveDept} className={FIELD}>
+          <div>
+            <label htmlFor="dept-name" className="label">
+              Name
+            </label>
+            <input
+              id="dept-name"
+              type="text"
+              required
+              placeholder="Cardiology"
+              value={deptForm.name}
+              onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
+              className="input"
+            />
           </div>
-        </div>
-      )}
+
+          <div>
+            <label htmlFor="dept-description" className="label">
+              Description
+            </label>
+            <textarea
+              id="dept-description"
+              rows={3}
+              placeholder="What the department treats, and where its clinic is"
+              value={deptForm.description}
+              onChange={(e) => setDeptForm({ ...deptForm, description: e.target.value })}
+              className="input resize-none"
+            />
+          </div>
+
+          <label htmlFor="dept-active" className={CHECK}>
+            <input
+              id="dept-active"
+              type="checkbox"
+              checked={deptForm.is_active}
+              onChange={(e) => setDeptForm({ ...deptForm, is_active: e.target.checked })}
+              className="h-4 w-4 cursor-pointer accent-cobalt"
+            />
+            Open for OPD booking
+          </label>
+        </form>
+      </Modal>
 
       {/* ─── MODAL: ADD / EDIT DOCTOR ─── */}
-      {showDoctorModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-ink/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-canvas rounded-2xl max-w-2xl w-full p-6 shadow-xl border border-hairline space-y-4">
-            <h3 className="font-display text-lg font-bold text-ink">
-              {editingDoctor ? `Edit ${editingDoctor.doctor_name}` : 'Provision Specialist Doctor'}
-            </h3>
-            <form onSubmit={handleSaveDoctor} className="space-y-4">
-              {!editingDoctor && (
-                <div className="p-3.5 bg-cobalt-tint/60 rounded-xl border border-cobalt/20 space-y-3">
-                  <p className="font-mono text-[10px] font-bold text-cobalt uppercase tracking-wider">
-                    Doctor Login Credentials
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-ink mb-1">Username *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. dr.mehta"
-                        value={doctorForm.username}
-                        onChange={(e) => setDoctorForm({ ...doctorForm, username: e.target.value })}
-                        className="editorial-input py-1.5"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-ink mb-1">Password *</label>
-                      <input
-                        type="password"
-                        required
-                        minLength={8}
-                        placeholder="8+ chars (Upper, Lower, Digit)"
-                        value={doctorForm.password}
-                        onChange={(e) => setDoctorForm({ ...doctorForm, password: e.target.value })}
-                        className="editorial-input py-1.5"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">First Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={doctorForm.first_name}
-                    onChange={(e) => setDoctorForm({ ...doctorForm, first_name: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Last Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={doctorForm.last_name}
-                    onChange={(e) => setDoctorForm({ ...doctorForm, last_name: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Email</label>
-                  <input
-                    type="email"
-                    value={doctorForm.email}
-                    onChange={(e) => setDoctorForm({ ...doctorForm, email: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Phone</label>
-                  <input
-                    type="tel"
-                    value={doctorForm.phone}
-                    onChange={(e) => setDoctorForm({ ...doctorForm, phone: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Department *</label>
-                  <select
-                    required
-                    value={doctorForm.department}
-                    onChange={(e) => setDoctorForm({ ...doctorForm, department: e.target.value })}
-                    className="editorial-input"
-                  >
-                    <option value="">Select Department</option>
-                    {departments.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Specialization</label>
-                  <input
-                    type="text"
-                    value={doctorForm.specialization}
-                    onChange={(e) => setDoctorForm({ ...doctorForm, specialization: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Qualification</label>
-                  <input
-                    type="text"
-                    value={doctorForm.qualification}
-                    onChange={(e) => setDoctorForm({ ...doctorForm, qualification: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Experience (Years)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={doctorForm.experience_years}
-                    onChange={(e) =>
-                      setDoctorForm({ ...doctorForm, experience_years: parseInt(e.target.value, 10) || 0 })
-                    }
-                    className="editorial-input py-1.5 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Room Number *</label>
-                  <input
-                    type="text"
-                    required
-                    value={doctorForm.room_number}
-                    onChange={(e) => setDoctorForm({ ...doctorForm, room_number: e.target.value })}
-                    className="editorial-input py-1.5 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Avg Consult (Mins) *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={doctorForm.avg_consult_minutes}
-                    onChange={(e) =>
-                      setDoctorForm({ ...doctorForm, avg_consult_minutes: parseInt(e.target.value, 10) || 15 })
-                    }
-                    className="editorial-input py-1.5 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Consult Fee (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={doctorForm.consultation_fee}
-                    onChange={(e) =>
-                      setDoctorForm({ ...doctorForm, consultation_fee: parseFloat(e.target.value) || 0 })
-                    }
-                    className="editorial-input py-1.5 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="doc_available"
-                  checked={doctorForm.is_available}
-                  onChange={(e) => setDoctorForm({ ...doctorForm, is_available: e.target.checked })}
-                  className="h-4 w-4 text-cobalt rounded"
-                />
-                <label htmlFor="doc_available" className="text-xs font-medium text-ink">
-                  Currently on duty / available for consultation
+      <Modal
+        open={showDoctorModal}
+        onClose={() => setShowDoctorModal(false)}
+        title={editingDoctor ? `Edit ${editingDoctor.doctor_name}` : 'Add a doctor'}
+        subtitle={editingDoctor ? 'Leave the password empty to keep the current one.' : 'The doctor signs in with the username and password below.'}
+        size="lg"
+        footer={
+          <>
+            <button type="button" onClick={() => setShowDoctorModal(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="doctor-form" className="btn btn-primary">
+              {editingDoctor ? 'Save' : 'Add doctor'}
+            </button>
+          </>
+        }
+      >
+        <form id="doctor-form" onSubmit={handleSaveDoctor} className={FIELD}>
+          {!editingDoctor && (
+            <div className="raised-box grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="doc-username" className="label">
+                  Username
                 </label>
-              </div>
-
-              <div className="pt-4 border-t border-hairline flex justify-end gap-2">
-                <button type="button" onClick={() => setShowDoctorModal(false)} className="editorial-btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="editorial-btn-primary">
-                  {editingDoctor ? 'Update Doctor' : 'Save Doctor'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ─── MODAL: PROVISION STAFF ACCOUNT ─── */}
-      {showStaffModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-ink/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-canvas rounded-2xl max-w-md w-full p-6 shadow-xl border border-hairline space-y-4">
-            <div>
-              <h3 className="font-display text-lg font-bold text-ink">Provision Staff Role</h3>
-              <p className="text-xs text-muted mt-1">
-                Self-registration is restricted to patients. Staff accounts are provisioned strictly by Administrators.
-              </p>
-            </div>
-            <form onSubmit={handleCreateStaff} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Hospital Role *</label>
-                <select
-                  value={staffForm.role}
-                  onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
-                  className="editorial-input"
-                >
-                  <option value="reception">Front Desk / Receptionist</option>
-                  <option value="bloodbank_staff">Blood Bank Officer</option>
-                  <option value="admin">Hospital Administrator</option>
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">First Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={staffForm.first_name}
-                    onChange={(e) => setStaffForm({ ...staffForm, first_name: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Last Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={staffForm.last_name}
-                    onChange={(e) => setStaffForm({ ...staffForm, last_name: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Username *</label>
                 <input
+                  id="doc-username"
                   type="text"
                   required
-                  value={staffForm.username}
-                  onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value })}
-                  className="editorial-input py-1.5 font-mono"
+                  autoComplete="off"
+                  placeholder="dr.mehta"
+                  value={doctorForm.username}
+                  onChange={(e) => setDoctorForm({ ...doctorForm, username: e.target.value })}
+                  className="input font-mono"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={staffForm.email}
-                    onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Phone</label>
-                  <input
-                    type="tel"
-                    value={staffForm.phone}
-                    onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
-                    className="editorial-input py-1.5"
-                  />
-                </div>
-              </div>
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Strong Password *</label>
+                <label htmlFor="doc-password" className="label">
+                  Password
+                </label>
                 <input
+                  id="doc-password"
                   type="password"
                   required
                   minLength={8}
-                  placeholder="Min 8 chars, upper, lower, digit"
-                  value={staffForm.password}
-                  onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
-                  className="editorial-input py-1.5"
+                  autoComplete="new-password"
+                  placeholder="8 or more characters"
+                  value={doctorForm.password}
+                  onChange={(e) => setDoctorForm({ ...doctorForm, password: e.target.value })}
+                  className="input"
                 />
               </div>
-              <div className="pt-3 border-t border-hairline flex justify-end gap-2">
-                <button type="button" onClick={() => setShowStaffModal(false)} className="editorial-btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" disabled={staffSaving} className="editorial-btn-primary">
-                  {staffSaving ? 'Creating...' : 'Create Staff Account'}
-                </button>
-              </div>
-            </form>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="doc-first" className="label">
+                First name
+              </label>
+              <input
+                id="doc-first"
+                type="text"
+                required
+                value={doctorForm.first_name}
+                onChange={(e) => setDoctorForm({ ...doctorForm, first_name: e.target.value })}
+                className="input"
+              />
+            </div>
+            <div>
+              <label htmlFor="doc-last" className="label">
+                Last name
+              </label>
+              <input
+                id="doc-last"
+                type="text"
+                required
+                value={doctorForm.last_name}
+                onChange={(e) => setDoctorForm({ ...doctorForm, last_name: e.target.value })}
+                className="input"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="doc-email" className="label">
+                Email
+              </label>
+              <input
+                id="doc-email"
+                type="email"
+                value={doctorForm.email}
+                onChange={(e) => setDoctorForm({ ...doctorForm, email: e.target.value })}
+                className="input"
+              />
+            </div>
+            <div>
+              <label htmlFor="doc-phone" className="label">
+                Phone
+              </label>
+              <input
+                id="doc-phone"
+                type="tel"
+                value={doctorForm.phone}
+                onChange={(e) => setDoctorForm({ ...doctorForm, phone: e.target.value })}
+                className="input font-mono"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="doc-department" className="label">
+                Department
+              </label>
+              <select
+                id="doc-department"
+                required
+                value={doctorForm.department}
+                onChange={(e) => setDoctorForm({ ...doctorForm, department: e.target.value })}
+                className="input"
+              >
+                <option value="">Choose a department</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="doc-specialization" className="label">
+                Specialization
+              </label>
+              <input
+                id="doc-specialization"
+                type="text"
+                value={doctorForm.specialization}
+                onChange={(e) => setDoctorForm({ ...doctorForm, specialization: e.target.value })}
+                className="input"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="doc-qualification" className="label">
+                Qualification
+              </label>
+              <input
+                id="doc-qualification"
+                type="text"
+                value={doctorForm.qualification}
+                onChange={(e) => setDoctorForm({ ...doctorForm, qualification: e.target.value })}
+                className="input"
+              />
+            </div>
+            <div>
+              <label htmlFor="doc-experience" className="label">
+                Years of practice
+              </label>
+              <input
+                id="doc-experience"
+                type="number"
+                min="0"
+                value={doctorForm.experience_years}
+                onChange={(e) => setDoctorForm({ ...doctorForm, experience_years: parseInt(e.target.value, 10) || 0 })}
+                className="input font-mono"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="doc-room" className="label">
+                Room
+              </label>
+              <input
+                id="doc-room"
+                type="text"
+                required
+                placeholder="101"
+                value={doctorForm.room_number}
+                onChange={(e) => setDoctorForm({ ...doctorForm, room_number: e.target.value })}
+                className="input font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="doc-minutes" className="label">
+                Visit length
+              </label>
+              <input
+                id="doc-minutes"
+                type="number"
+                min="1"
+                required
+                value={doctorForm.avg_consult_minutes}
+                onChange={(e) => setDoctorForm({ ...doctorForm, avg_consult_minutes: parseInt(e.target.value, 10) || 15 })}
+                className="input font-mono"
+              />
+              <p className="field-hint">Minutes per patient</p>
+            </div>
+            <div>
+              <label htmlFor="doc-fee" className="label">
+                Consultation fee
+              </label>
+              <input
+                id="doc-fee"
+                type="number"
+                min="0"
+                value={doctorForm.consultation_fee}
+                onChange={(e) => setDoctorForm({ ...doctorForm, consultation_fee: parseFloat(e.target.value) || 0 })}
+                className="input font-mono"
+              />
+              <p className="field-hint">In rupees</p>
+            </div>
           </div>
-        </div>
-      )}
+
+          <label htmlFor="doc-available" className={CHECK}>
+            <input
+              id="doc-available"
+              type="checkbox"
+              checked={doctorForm.is_available}
+              onChange={(e) => setDoctorForm({ ...doctorForm, is_available: e.target.checked })}
+              className="h-4 w-4 cursor-pointer accent-cobalt"
+            />
+            On duty, available for consultation
+          </label>
+        </form>
+      </Modal>
+
+      {/* ─── MODAL: ADD A STAFF ACCOUNT ─── */}
+      <Modal
+        open={showStaffModal}
+        onClose={() => setShowStaffModal(false)}
+        title="Add a staff account"
+        subtitle="Only an administrator can create staff accounts. Patients register themselves."
+        footer={
+          <>
+            <button type="button" onClick={() => setShowStaffModal(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="staff-form" disabled={staffSaving} className="btn btn-primary">
+              {staffSaving ? 'Creating…' : 'Create account'}
+            </button>
+          </>
+        }
+      >
+        <form id="staff-form" onSubmit={handleCreateStaff} className={FIELD}>
+          <div>
+            <label htmlFor="staff-role" className="label">
+              Role
+            </label>
+            <select
+              id="staff-role"
+              value={staffForm.role}
+              onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
+              className="input"
+            >
+              <option value="reception">Reception</option>
+              <option value="bloodbank_staff">Blood bank</option>
+              <option value="admin">Administrator</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="staff-first" className="label">
+                First name
+              </label>
+              <input
+                id="staff-first"
+                type="text"
+                required
+                value={staffForm.first_name}
+                onChange={(e) => setStaffForm({ ...staffForm, first_name: e.target.value })}
+                className="input"
+              />
+            </div>
+            <div>
+              <label htmlFor="staff-last" className="label">
+                Last name
+              </label>
+              <input
+                id="staff-last"
+                type="text"
+                required
+                value={staffForm.last_name}
+                onChange={(e) => setStaffForm({ ...staffForm, last_name: e.target.value })}
+                className="input"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="staff-username" className="label">
+              Username
+            </label>
+            <input
+              id="staff-username"
+              type="text"
+              required
+              autoComplete="off"
+              value={staffForm.username}
+              onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value })}
+              className="input font-mono"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="staff-email" className="label">
+                Email
+              </label>
+              <input
+                id="staff-email"
+                type="email"
+                required
+                value={staffForm.email}
+                onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                className="input"
+              />
+            </div>
+            <div>
+              <label htmlFor="staff-phone" className="label">
+                Phone
+              </label>
+              <input
+                id="staff-phone"
+                type="tel"
+                value={staffForm.phone}
+                onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                className="input font-mono"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="staff-password" className="label">
+              Password
+            </label>
+            <input
+              id="staff-password"
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              placeholder="At least 8 characters, with a digit"
+              value={staffForm.password}
+              onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+              className="input"
+            />
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.kind === 'doctor'
+            ? `Delete ${deleteTarget.item.doctor_name}?`
+            : `Delete ${deleteTarget?.item?.name || 'this department'}?`
+        }
+        message={deleteTarget?.kind === 'doctor' ? 'This also removes their login.' : ''}
+        confirmLabel="Delete"
+        danger
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          if (target?.kind === 'doctor') handleDeleteDoctor(target.item);
+          else if (target) handleDeleteDept(target.item);
+        }}
+      />
     </div>
   );
 };

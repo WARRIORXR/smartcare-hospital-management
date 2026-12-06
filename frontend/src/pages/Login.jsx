@@ -1,17 +1,21 @@
 /**
  * src/pages/Login.jsx
  * -------------------
- * Editorial Clinical Split Login Page:
- *  - Left: Editorial clinical overview, 3-pillar capability strip & sandbox disclaimer
- *  - Right: Language switcher, 1-click Sandbox Demo Role Tabs (when VITE_DEMO_MODE === 'true'),
- *    clean authentication form, and security footer.
+ * Sign-in page.
+ *  - Left: the product preview (queue board with the patient's token)
+ *  - Right: language switcher, one-click demo accounts (when VITE_DEMO_MODE === 'true')
+ *    and the sign-in form.
  */
 
 import React, { useState, useRef } from 'react';
 import { Link, useNavigate, Navigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, TriangleAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { BrandLogo } from '../components/common/Navbar';
+import LanguageSwitcher from '../components/common/LanguageSwitcher';
+import PageTitle from '../components/common/PageTitle';
+import QueuePreview from '../components/common/QueuePreview';
 
 const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
@@ -21,34 +25,34 @@ const SANDBOX_ROLES = [
     label: 'Patient',
     username: 'rahul.kumar',
     password: 'Patient@Demo26',
-    desc: 'Book OPD tokens/slots, view medical records, invoices & SMS queue alerts.',
+    desc: 'Book tokens, follow the queue, and see your records, bills and alerts.',
   },
   {
     id: 'doctor',
     label: 'Doctor',
     username: 'dr.sharma',
     password: 'Doctor@Demo26',
-    desc: 'Live OPD queue caller, write prescriptions, upload lab reports & bed admits.',
+    desc: 'Call the next patient, write prescriptions, and admit from the queue.',
   },
   {
     id: 'reception',
     label: 'Reception',
     username: 'reception.desk',
     password: 'Reception@Demo26',
-    desc: 'Walk-in OPD token desk, bed admission/discharge, and PDF billing counter.',
+    desc: 'Issue walk-in tokens, manage beds, and settle bills.',
   },
   {
     id: 'bloodbank_staff',
-    label: 'Blood Bank',
+    label: 'Blood bank',
     username: 'bloodbank.staff',
     password: 'BloodBank@Demo26',
-    desc: 'Manage 8 blood groups inventory, donor registry & emergency requests.',
+    desc: 'Manage stock for eight blood groups, donors, and requests.',
   },
 ];
 
 const Login = () => {
   const { user, isAuthenticated, login, getDashboardPath } = useAuth();
-  const { lang, setLang, t } = useLanguage();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const submittingRef = useRef(false);
@@ -71,6 +75,7 @@ const Login = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // React to a changed ?role= query parameter (e.g. arriving from the home page)
   if (requestedRole !== prevRequestedRole) {
     setPrevRequestedRole(requestedRole);
     if (IS_DEMO_MODE && requestedRole) {
@@ -104,7 +109,7 @@ const Login = () => {
     setError('');
 
     if (!formData.username.trim() || !formData.password) {
-      setError('Please provide both username and password.');
+      setError('Enter both your username and password.');
       return;
     }
 
@@ -116,13 +121,13 @@ const Login = () => {
     } catch (err) {
       const status = err?.response?.status;
       if (status === 429) {
-        setError('Too many login attempts. Please wait a minute and try again.');
+        setError('Too many sign-in attempts. Wait a minute and try again.');
       } else {
-        const errorMsg =
+        setError(
           err.response?.data?.detail ||
-          err.response?.data?.message ||
-          'Invalid username or password. Please verify and try again.';
-        setError(errorMsg);
+            err.response?.data?.message ||
+            'That username and password do not match an account.'
+        );
       }
     } finally {
       submittingRef.current = false;
@@ -133,154 +138,90 @@ const Login = () => {
   const currentRoleInfo = SANDBOX_ROLES.find((r) => r.id === activeRole);
 
   return (
-    <div className="min-h-screen bg-white flex flex-col lg:flex-row">
-      {/* Left Editorial Panel */}
-      <aside className="lg:w-[52%] bg-surface border-b lg:border-b-0 lg:border-r border-hairline px-6 py-10 sm:px-12 lg:px-16 lg:py-14 flex flex-col justify-between gap-10">
-        <div>
-          <BrandLogo size="lg" />
+    <div className="flex min-h-screen flex-col bg-card lg:flex-row">
+      <PageTitle title="Sign in" />
+
+      {/* Left: brand and the product */}
+      <aside className="flex flex-col gap-8 border-b border-hairline bg-page px-6 py-6 sm:px-12 lg:w-[48%] lg:border-b-0 lg:border-r lg:px-14 lg:py-8">
+        <Link to="/" className="self-start" aria-label="SmartCare Hospital home">
+          <BrandLogo />
+        </Link>
+
+        <div className="hidden w-full lg:block">
+          <h2 className="text-2xl font-semibold tracking-[-0.02em] text-ink">Your visit, from token to receipt</h2>
+          <p className="mt-1 text-sm text-muted">
+            The same record follows you through the queue, the ward and the billing desk.
+          </p>
+          <QueuePreview className="mt-5 w-full max-w-[560px]" />
         </div>
 
-        <div className="max-w-xl space-y-6">
-          <div className="space-y-3">
-            <p className="editorial-eyebrow">Clinical Operations · Zero-Wait Care</p>
-            <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold text-ink leading-[1.12] tracking-tight">
-              Hospital care, without the waiting room guesswork.
-            </h1>
-            <p className="text-sm sm:text-[15px] text-muted leading-relaxed max-w-lg">
-              Unified outpatient queues, digital prescriptions, live bed occupancy, blood reserve alerts, and object-level security in one clinical workspace.
-            </p>
+        {IS_DEMO_MODE ? (
+          <div className="flex items-start gap-3 rounded-lg bg-warning-tint px-4 py-3 text-xs leading-[18px] text-ink">
+            <TriangleAlert size={16} strokeWidth={1.5} className="mt-0.5 shrink-0 text-warning" />
+            <span>{t('sandboxNotice')}</span>
           </div>
-
-          <div className="grid grid-cols-3 border-t border-b border-hairline py-5 gap-4">
-            <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">Live Queue</p>
-              <p className="font-display text-lg font-bold text-ink mt-1">5s Sync</p>
-            </div>
-            <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">Access Guard</p>
-              <p className="font-display text-lg font-bold text-ink mt-1">RBAC + 403</p>
-            </div>
-            <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">Languages</p>
-              <p className="font-display text-lg font-bold text-ink mt-1">EN · HI · PA</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="max-w-xl">
-          {IS_DEMO_MODE ? (
-            <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200/90 flex items-start gap-3">
-              <div className="w-7 h-7 rounded-lg bg-amber-100 text-clinical-warning flex items-center justify-center shrink-0 mt-0.5">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                  <line x1="12" y1="9" x2="12" y2="13" />
-                  <line x1="12" y1="17" x2="12.01" y2="17" />
-                </svg>
-              </div>
-              <p className="text-xs text-amber-900 leading-relaxed font-medium">
-                {t('sandboxNotice')}
-              </p>
-            </div>
-          ) : (
-            <p className="text-xs text-muted">
-              Protected clinical portal. Contact your Hospital Administrator for staff credentials.
-            </p>
-          )}
-        </div>
+        ) : (
+          <p className="text-xs leading-[18px] text-faint">Staff accounts are issued by the hospital administrator.</p>
+        )}
       </aside>
 
-      {/* Right Authentication Workspace */}
-      <main className="lg:w-[48%] bg-white px-6 py-10 sm:px-12 lg:px-16 lg:py-12 flex flex-col justify-between">
+      {/* Right: sign-in form */}
+      <main className="flex flex-1 flex-col px-6 py-6 sm:px-12 lg:px-14 lg:py-8">
         <div className="flex items-center justify-between gap-3">
-          <Link to="/" className="text-xs font-semibold text-muted hover:text-cobalt transition">
-            ← Hospital Overview
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-muted transition-colors hover:text-ink"
+          >
+            <ArrowLeft size={16} strokeWidth={1.5} />
+            Hospital overview
           </Link>
-          <div className="inline-flex rounded-lg border border-hairline bg-surface p-0.5">
-            {[
-              { code: 'en', label: 'English' },
-              { code: 'hi', label: 'हिन्दी' },
-              { code: 'pa', label: 'ਪੰਜਾਬੀ' },
-            ].map((opt) => (
-              <button
-                key={opt.code}
-                type="button"
-                onClick={() => setLang(opt.code)}
-                className={`px-3 py-1.5 text-[11px] font-semibold rounded-md transition cursor-pointer ${
-                  lang === opt.code ? 'bg-cobalt text-white' : 'text-muted hover:text-ink'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <LanguageSwitcher />
         </div>
 
-        <div className="w-full max-w-[460px] mx-auto my-8 space-y-6">
-          <div className="space-y-1.5">
-            <h2 className="font-display text-2xl sm:text-[26px] font-bold text-ink">
-              Sign in to SmartCare
-            </h2>
-            <p className="text-sm text-muted">
-              Enter your clinical or patient credentials, or pick a sandbox role below.
-            </p>
-          </div>
+        <div className="mx-auto my-auto w-full max-w-[400px] py-10">
+          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">Sign in</h1>
+          <p className="mt-1 text-sm text-muted">
+            {IS_DEMO_MODE ? 'Use your patient or staff account, or pick a demo account to fill the form.' : 'Use your patient or staff account.'}
+          </p>
 
           {IS_DEMO_MODE && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">
-                  Sandbox Demo Roles
-                </span>
-                <span className="text-[11px] font-semibold text-cobalt">
-                  1-Click Auto-Fill
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="mt-5">
+              <p className="label-meta">Demo accounts</p>
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {SANDBOX_ROLES.map((role) => {
-                  const isSelected = activeRole === role.id;
+                  const selected = activeRole === role.id;
                   return (
                     <button
                       key={role.id}
                       type="button"
                       onClick={() => handleSelectRole(role)}
-                      className={`flex flex-col items-start p-2.5 rounded-xl text-left transition border cursor-pointer ${
-                        isSelected
-                          ? 'border-cobalt bg-cobalt-tint/70 text-ink ring-1 ring-cobalt/30'
-                          : 'border-hairline bg-white text-muted hover:bg-surface hover:text-ink'
+                      aria-pressed={selected}
+                      className={`flex h-10 items-center justify-center rounded-lg px-2 text-sm font-medium transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-cobalt-tint text-cobalt shadow-[inset_0_0_0_1px_var(--color-accent)]'
+                          : 'text-muted hover:bg-raised hover:text-ink'
                       }`}
                     >
-                      <span className={`text-xs font-semibold ${isSelected ? 'text-cobalt' : 'text-ink'}`}>
-                        {role.label}
-                      </span>
-                      <span className="font-mono text-[10px] text-muted truncate w-full mt-1">
-                        {role.username}
-                      </span>
+                      {role.label}
                     </button>
                   );
                 })}
               </div>
-
               {currentRoleInfo && (
-                <div className="px-3.5 py-2.5 rounded-lg bg-surface border border-hairline text-xs text-muted leading-relaxed">
-                  <span className="font-semibold text-ink">{currentRoleInfo.label}: </span>
-                  {currentRoleInfo.desc}
-                </div>
+                <p className="mt-2 text-xs leading-[18px] text-faint">{currentRoleInfo.desc}</p>
               )}
             </div>
           )}
 
-          <form className="space-y-4" onSubmit={handleSubmit}>
+          <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
             {error && (
-              <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 border-l-4 border-l-clinical-danger text-xs text-clinical-danger font-medium">
+              <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sm leading-[18px] text-danger">
                 {error}
               </div>
             )}
 
             <div>
-              <label htmlFor="username" className="block text-xs font-semibold text-ink mb-1.5">
-                Username
-              </label>
+              <label htmlFor="username" className="label">Username</label>
               <input
                 id="username"
                 name="username"
@@ -289,65 +230,54 @@ const Login = () => {
                 required
                 value={formData.username}
                 onChange={handleChange}
-                placeholder="Enter your username"
-                className="editorial-input"
+                placeholder="Your username"
+                className="input"
               />
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="password" className="block text-xs font-semibold text-ink">
-                  Password
-                </label>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="text-[11px] font-medium text-muted hover:text-ink transition cursor-pointer"
-                  >
-                    {showPassword ? 'Hide' : 'Show'}
-                  </button>
-                  <Link to="/forgot-password" className="text-[11px] font-semibold text-cobalt hover:underline">
-                    {t('forgotPassword')}
-                  </Link>
-                </div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label htmlFor="password" className="label mb-0">Password</label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-medium text-cobalt hover:underline"
+                >
+                  {t('forgotPassword')}
+                </Link>
               </div>
-              <input
-                id="password"
-                name="password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                required
-                value={formData.password}
-                onChange={handleChange}
-                placeholder="••••••••"
-                className="editorial-input font-mono"
-              />
+              <div className="relative">
+                <input
+                  id="password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  value={formData.password}
+                  onChange={handleChange}
+                  className="input pr-16"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute inset-y-0 right-1.5 cursor-pointer rounded-md px-3 text-xs font-medium text-muted transition-colors hover:text-ink"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 px-4 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-sm font-semibold transition cursor-pointer disabled:opacity-60"
-            >
-              {loading ? 'Authenticating (waking server if asleep)...' : t('signIn')}
+            <button type="submit" disabled={loading} className="btn btn-primary btn-lg w-full">
+              {loading ? 'Signing in…' : t('signIn')}
             </button>
           </form>
 
-          <div className="text-center text-xs text-muted pt-2 border-t border-hairline">
-            <span>New patient? </span>
-            <Link to="/register" className="font-semibold text-cobalt hover:underline">
-              Register patient account
+          <p className="mt-6 text-center text-sm text-muted">
+            New patient?{' '}
+            <Link to="/register" className="font-medium text-cobalt hover:underline">
+              Register an account
             </Link>
-          </div>
-        </div>
-
-        <footer className="text-center space-y-1 text-[11px] text-muted border-t border-hairline pt-4">
-          <p className="font-mono text-[10px]">
-            15m Short-Lived JWT · Refresh Rotation · Login Rate Limiting (5/min)
           </p>
-          <p>Render free tier sleeps when idle — first request may take ~50s.</p>
-        </footer>
+        </div>
       </main>
     </div>
   );

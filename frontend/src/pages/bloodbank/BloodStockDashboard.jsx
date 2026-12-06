@@ -1,36 +1,49 @@
 /**
  * src/pages/bloodbank/BloodStockDashboard.jsx
  * -------------------------------------------
- * Live Blood Bank Stock Inventory Dashboard.
+ * Blood bank stock: units on hand for each blood group, the logged batches
+ * and their expiry dates. Staff can add, remove or set units. The page
+ * refreshes every 5 seconds while auto-refresh is on.
  *
- * Features:
- *  - Live stock cards for all 8 blood groups: A+, A-, B+, B-, O+, O-, AB+, AB-
- *  - Red Alert condition: Highlights groups with LESS THAN 3 UNITS in urgent red with pulse
- *  - Expiry Date tracking for every blood group
- *  - Modal for Blood Bank Staff / Admin to Add or Update Units (+, -, or Set) with Expiry Date
- *  - Real-time auto-refresh option (5s polling)
- *  - Blood compatibility & clinical guidance badges
+ * A group with fewer than 3 units is flagged as low.
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, Navigate } from 'react-router-dom';
+import { RotateCw, Siren } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import bloodBankService from '../../services/bloodBankService';
+import { useToast } from '../../context/ToastContext';
+import { apiErrorMessage } from '../../services/api';
+import PageLoader from '../../components/common/PageLoader';
+import { usePolling } from '../../hooks/usePolling';
+import Modal from '../../components/common/Modal';
+import { formatDate, toDateInput } from '../../utils/format';
 
-// Clinical description of each blood group
-const BLOOD_GROUP_INFO = {
-  'O-': { label: 'Universal Red Cell Donor', badge: 'Can donate to any blood group', tag: 'High Emergency Demand' },
-  'O+': { label: 'Most Common Blood Type', badge: 'Can donate to O+, A+, B+, AB+', tag: 'Frequent Transfusion' },
-  'A-': { label: 'Rare Blood Type', badge: 'Can donate to A-, A+, AB-, AB+', tag: 'Emergency Priority' },
-  'A+': { label: 'Second Most Common', badge: 'Can donate to A+, AB+', tag: 'Standard Transfusion' },
-  'B-': { label: 'Rare Rh Negative', badge: 'Can donate to B-, B+, AB-, AB+', tag: 'Low Global Inventory' },
-  'B+': { label: 'Common in South Asia', badge: 'Can donate to B+, AB+', tag: 'Regular Demand' },
-  'AB-': { label: 'Rarest Blood Group', badge: 'Can donate to AB-, AB+', tag: 'Ultra Rare (< 1%)' },
-  'AB+': { label: 'Universal Recipient', badge: 'Can receive from any blood group', tag: 'Universal Plasma Donor' },
+// Who can receive red cells of each group.
+const CAN_GIVE_TO = {
+  'O-': 'any patient',
+  'O+': 'O+, A+, B+, AB+',
+  'A-': 'A-, A+, AB-, AB+',
+  'A+': 'A+, AB+',
+  'B-': 'B-, B+, AB-, AB+',
+  'B+': 'B+, AB+',
+  'AB-': 'AB-, AB+',
+  'AB+': 'AB+ only',
 };
+
+const GROUPS = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'];
+const LOW_AT = 3;
+
+const ACTIONS = [
+  { id: 'add', label: 'Add' },
+  { id: 'deduct', label: 'Remove' },
+  { id: 'set', label: 'Set total' },
+];
 
 const BloodStockDashboard = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { showToast } = useToast();
 
   const isAuthorizedBloodStaff = Boolean(
     isAuthenticated && user && ['admin', 'doctor', 'bloodbank_staff'].includes(user.role)
@@ -44,7 +57,6 @@ const BloodStockDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
-  const [successMsg, setSuccessMsg] = useState(null);
 
   const [stockList, setStockList] = useState([]);
   const [summary, setSummary] = useState({
@@ -70,11 +82,11 @@ const BloodStockDashboard = () => {
     notes: '',
   });
 
-  // Calculate default expiry date (35 days from today)
+  // Default expiry date (35 days from today)
   const getDefaultExpiryDate = () => {
     const d = new Date();
     d.setDate(d.getDate() + 35);
-    return d.toISOString().split('T')[0];
+    return toDateInput(d);
   };
 
   // Fetch Live Stock
@@ -92,7 +104,7 @@ const BloodStockDashboard = () => {
       bloodBankService.getBatches().then((b) => setBatches(b || [])).catch(() => {});
     } catch (err) {
       console.error('Failed to load blood stock:', err);
-      setError('Could not retrieve live blood bank inventory. Ensure backend is running.');
+      setError('Could not load the blood stock. Check the connection and try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -104,26 +116,12 @@ const BloodStockDashboard = () => {
     fetchStock();
   }, [isAuthorizedBloodStaff, fetchStock]);
 
-  // Auto-refresh timer (every 5s live sync)
-  useEffect(() => {
-    if (!isAuthorizedBloodStaff || !autoRefresh) return;
-    const interval = setInterval(() => {
-      fetchStock(true);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [isAuthorizedBloodStaff, autoRefresh, fetchStock]);
-
-  // Auto-dismiss notification
-  useEffect(() => {
-    if (successMsg) {
-      const timer = setTimeout(() => setSuccessMsg(null), 4500);
-      return () => clearTimeout(timer);
-    }
-  }, [successMsg]);
+  // Live sync every 5 seconds while auto-refresh is on and the tab is visible
+  usePolling(() => fetchStock(true), 5000, isAuthorizedBloodStaff && autoRefresh);
 
   // Defensive Guard: Only Admin, Doctor, and Blood Bank Staff can access inventory dashboard
   if (authLoading) {
-    return <div className="p-8 text-center text-gray-500">Checking authorization...</div>;
+    return <PageLoader />;
   }
   if (!isAuthorizedBloodStaff) {
     return <Navigate to="/dashboard" replace />;
@@ -146,7 +144,7 @@ const BloodStockDashboard = () => {
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     if (!updateForm.expiry_date) {
-      alert('Please specify an expiry date for the blood batch.');
+      showToast('Choose the expiry date of the batch.', 'error');
       return;
     }
 
@@ -161,564 +159,422 @@ const BloodStockDashboard = () => {
         notes: updateForm.notes,
       });
 
-      setSuccessMsg(res.message || 'Blood stock updated successfully!');
+      showToast(res.message || 'Stock updated.', 'success');
       setShowUpdateModal(false);
       await fetchStock(true);
     } catch (err) {
       console.error('Failed to update stock:', err);
-      alert('Error updating blood stock: ' + (err.response?.data?.error || err.message));
+      showToast(apiErrorMessage(err, 'Could not update the stock.'), 'error');
     } finally {
       setModalLoading(false);
     }
   };
 
+  const criticalCount = summary.critical_count || 0;
+  // The bag closest to its expiry date, across all groups.
+  const nextExpiry = stockList.reduce(
+    (best, item) =>
+      item.days_until_expiry !== null &&
+      item.days_until_expiry !== undefined &&
+      (best === null || item.days_until_expiry < best.days)
+        ? { days: item.days_until_expiry, date: item.expiry_date }
+        : best,
+    null
+  );
+
+  const modalTitle = ACTIONS.find((a) => a.id === updateForm.action)?.label || 'Update';
+
   return (
-    <div className="bg-white">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        {/* Success Alert Banner */}
-        {successMsg && (
-          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-clinical-success text-xs font-semibold flex items-center justify-between">
-            <span>{successMsg}</span>
-            <button
-              type="button"
-              onClick={() => setSuccessMsg(null)}
-              className="text-clinical-success hover:opacity-75 font-bold cursor-pointer"
-            >
-              ×
-            </button>
-          </div>
-        )}
-
-        {/* Critical Blood Reserve Banner */}
-        {summary.has_red_alert && (
-          <div className="p-4 sm:p-5 rounded-xl bg-rose-50/80 border border-rose-200 border-l-4 border-l-clinical-danger flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <h3 className="text-xs sm:text-sm font-bold text-red-900 uppercase tracking-wide">
-                Critical Red Alert — {summary.critical_count} Blood Group(s) Below 3 Units
-              </h3>
-              <p className="text-xs text-red-800">
-                Low inventory detected in{' '}
-                <span className="font-mono font-bold">{summary.critical_groups.join(', ')}</span>. Add incoming batches or contact matching donors.
-              </p>
-            </div>
-
-            {canManage && (
-              <div className="flex items-center gap-2 shrink-0">
-                <Link to="/bloodbank/donors" className="editorial-btn-secondary border-rose-200 text-clinical-danger">
-                  Contact Donors
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => handleOpenUpdate(summary.critical_groups[0] || 'O-', 'add')}
-                  className="px-4 py-2 rounded-lg bg-clinical-danger hover:opacity-95 text-white text-xs font-semibold transition cursor-pointer"
-                >
-                  + Add Emergency Units
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Editorial Header & Connected Module Tabs */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-hairline">
-          <div className="space-y-1.5">
-            <span className="editorial-eyebrow">Blood Bank Operations · Live 5s Inventory</span>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-              Blood Bank Stock &amp; Inventory
-            </h1>
-            <p className="text-xs sm:text-sm text-muted">
-              Real-time unit monitoring across all 8 ABO/Rh blood groups with batch expiry tracking.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Link to="/bloodbank/requests" className="editorial-btn-secondary">
-              Requests Queue
-            </Link>
-            <Link to="/bloodbank/donors" className="editorial-btn-secondary">
-              Donor Registry
-            </Link>
-            <button
-              type="button"
-              onClick={() => setAutoRefresh(!autoRefresh)}
-              className={`editorial-btn-secondary ${
-                autoRefresh ? 'border-emerald-200 text-clinical-success bg-emerald-50/50' : ''
-              }`}
-            >
-              {autoRefresh ? 'Live (5s)' : 'Paused'}
-            </button>
-            <button
-              type="button"
-              onClick={() => fetchStock(true)}
-              disabled={refreshing}
-              className="editorial-btn-secondary"
-            >
-              Refresh
-            </button>
-            {canManage && (
-              <button
-                type="button"
-                onClick={() => handleOpenUpdate('O-', 'add')}
-                className="editorial-btn-primary"
-              >
-                + Add / Update Units
-              </button>
-            )}
-          </div>
+    <div className="page space-y-6 py-8">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Blood stock</h1>
+          <p className="page-desc">Units on hand for each blood group, and when the oldest bag expires.</p>
         </div>
 
-        {/* Summary Counters */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="editorial-card p-5">
-            <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider block">
-              Total Units In Bank
-            </span>
-            <p className="font-display text-3xl font-bold text-ink mt-1.5">{summary.total_units} Units</p>
-            <p className="text-xs text-muted mt-1">8 ABO/Rh Groups Tracked</p>
-          </div>
-
-          <div
-            className={`editorial-card p-5 ${
-              summary.critical_count > 0 ? 'bg-rose-50/60 border-rose-200' : ''
-            }`}
-          >
-            <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider block">
-              Critical Deficit (&lt; 3)
-            </span>
-            <p
-              className={`font-display text-3xl font-bold mt-1.5 ${
-                summary.critical_count > 0 ? 'text-clinical-danger' : 'text-ink'
-              }`}
-            >
-              {summary.critical_count} Groups
-            </p>
-            <p className={`text-xs mt-1 font-medium ${summary.critical_count > 0 ? 'text-clinical-danger' : 'text-clinical-success'}`}>
-              {summary.critical_count > 0 ? 'Immediate Donors Needed' : 'All groups safe (≥ 3)'}
-            </p>
-          </div>
-
-          <div className="editorial-card p-5">
-            <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider block">
-              Red Alert Threshold
-            </span>
-            <p className="text-3xl font-black text-gray-900 mt-2">&lt; 3 Units</p>
-            <p className="text-xs text-amber-600 mt-1 font-semibold">
-              Emergency protocol triggers at 2 units
-            </p>
-          </div>
-
-          <div className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-2xs">
-            <span className="text-xs font-bold text-gray-400 uppercase tracking-wider block">
-              Storage Refrigerator
-            </span>
-            <p className="text-2xl font-black text-emerald-600 mt-2">2°C to 6°C</p>
-            <p className="text-xs text-gray-500 mt-1 font-medium">Whole Blood & PRBC Standards</p>
-          </div>
-        </div>
-
-        {/* Tab Switcher */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-hairline pb-3">
+        <div className="page-actions">
+          <Link to="/bloodbank/requests" className="btn btn-secondary">
+            Requests
+          </Link>
+          <Link to="/bloodbank/donors" className="btn btn-secondary">
+            Donors
+          </Link>
           <button
             type="button"
-            onClick={() => setActiveViewTab('cards')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-              activeViewTab === 'cards'
-                ? 'bg-cobalt text-white border-cobalt'
-                : 'bg-white text-muted border-hairline hover:text-ink hover:bg-surface'
-            }`}
+            onClick={() => fetchStock(true)}
+            disabled={refreshing}
+            className="btn btn-quiet"
           >
-            Live Stock Cards (8 Groups)
+            <RotateCw size={16} strokeWidth={1.5} className={refreshing ? 'animate-spin' : ''} />
+            Refresh
           </button>
-
           <button
             type="button"
-            onClick={() => setActiveViewTab('batches')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-              activeViewTab === 'batches'
-                ? 'bg-cobalt text-white border-cobalt'
-                : 'bg-white text-muted border-hairline hover:text-ink hover:bg-surface'
-            }`}
+            onClick={() => setAutoRefresh(!autoRefresh)}
+            aria-pressed={autoRefresh}
+            className={`btn btn-quiet ${autoRefresh ? 'text-cobalt' : ''}`}
           >
-            Batch &amp; Expiry Ledger ({batches.length})
+            {autoRefresh ? 'Auto-refresh on' : 'Auto-refresh off'}
           </button>
-        </div>
-
-        {/* 8 Live ABO/Rh Stock Cards */}
-        {loading ? (
-          <div className="py-20 text-center">
-            <div className="animate-spin rounded-full h-9 w-9 border-b-2 border-cobalt mx-auto"></div>
-            <p className="mt-4 text-xs text-muted font-medium">
-              Loading live blood inventory...
-            </p>
-          </div>
-        ) : error ? (
-          <div className="p-6 bg-rose-50 border border-rose-200 rounded-xl text-center text-clinical-danger">
-            <p className="font-semibold text-sm">{error}</p>
+          {canManage && (
             <button
               type="button"
-              onClick={() => fetchStock()}
-              className="mt-3 px-4 py-2 bg-clinical-danger text-white rounded-lg text-xs font-semibold cursor-pointer"
+              onClick={() => handleOpenUpdate('O+', 'add')}
+              className="btn btn-primary"
             >
-              Retry
+              Add units
             </button>
-          </div>
-        ) : activeViewTab === 'cards' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {stockList.map((item) => {
-              const isRedAlert = item.units_available < 3;
-              const info = BLOOD_GROUP_INFO[item.blood_group] || {};
-              const daysLeft = item.days_until_expiry;
-              const fillPct = Math.min(100, Math.round((item.units_available / 10) * 100));
-
-              return (
-                <div
-                  key={item.blood_group}
-                  className={`editorial-card p-5 flex flex-col justify-between transition ${
-                    isRedAlert
-                      ? 'border-clinical-danger/60 bg-rose-50/40'
-                      : 'hover:border-cobalt/40'
-                  }`}
-                >
-                  <div className="space-y-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="font-mono text-3xl font-bold text-ink tracking-tight block">
-                          {item.blood_group}
-                        </span>
-                        <span className="text-xs text-muted block mt-0.5">
-                          {info.label || item.blood_group_display}
-                        </span>
-                      </div>
-
-                      {isRedAlert ? (
-                        <span className="font-mono px-2 py-0.5 rounded bg-clinical-danger text-white text-[10px] font-bold uppercase tracking-wider shrink-0">
-                          &lt; 3u Critical
-                        </span>
-                      ) : (
-                        <span className="font-mono px-2 py-0.5 rounded bg-emerald-50 text-clinical-success text-[10px] font-semibold border border-emerald-200 shrink-0">
-                          Adequate
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Units Counter & Safety Gauge */}
-                    <div className="space-y-2">
-                      <div className="flex items-baseline gap-2">
-                        <span
-                          className={`font-display text-3xl font-bold tracking-tight ${
-                            isRedAlert ? 'text-clinical-danger' : 'text-ink'
-                          }`}
-                        >
-                          {item.units_available}
-                        </span>
-                        <span className="font-mono text-[11px] font-semibold text-muted uppercase">
-                          Units Available
-                        </span>
-                      </div>
-
-                      <div className="w-full h-1.5 rounded-full bg-surface border border-hairline overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${
-                            isRedAlert ? 'bg-clinical-danger' : 'bg-cobalt'
-                          }`}
-                          style={{ width: `${fillPct}%` }}
-                        />
-                      </div>
-
-                      {isRedAlert && (
-                        <p className="text-[11px] font-semibold text-clinical-danger">
-                          Below 3-unit safety floor. Urgent donor replenishment needed.
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Match Profile */}
-                    <div className="p-3 bg-surface rounded-lg border border-hairline text-[11px] space-y-1">
-                      <p className="text-muted">
-                        <strong className="text-ink">Match:</strong> {info.badge}
-                      </p>
-                      <span className="inline-block font-mono text-[10px] text-cobalt font-semibold">
-                        {info.tag}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Bottom: Expiry Date & Quick Actions */}
-                  <div className="mt-4 pt-3.5 border-t border-hairline flex flex-col gap-3">
-                    <div className="flex items-center justify-between text-xs text-muted">
-                      <span>Nearest Expiry</span>
-                      <span
-                        className={`font-mono font-semibold ${
-                          daysLeft !== null && daysLeft <= 7 ? 'text-clinical-danger' : 'text-ink'
-                        }`}
-                      >
-                        {item.expiry_date
-                          ? `${item.expiry_date} (${
-                              daysLeft !== null
-                                ? daysLeft > 0
-                                  ? `${daysLeft}d`
-                                  : 'Expired'
-                                : ''
-                            })`
-                          : 'Not recorded'}
-                      </span>
-                    </div>
-
-                    {canManage && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenUpdate(item.blood_group, 'add')}
-                          className="editorial-btn-primary py-1.5 px-2 text-[11px]"
-                        >
-                          + Add Units
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenUpdate(item.blood_group, 'set')}
-                          className="editorial-btn-secondary py-1.5 px-2 text-[11px]"
-                        >
-                          Set / Edit
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          /* Batch Ledger Table */
-          <div className="editorial-card overflow-hidden">
-            <div className="px-6 py-4 bg-surface border-b border-hairline flex items-center justify-between">
-              <div>
-                <h3 className="font-display text-base font-bold text-ink">Logged Blood Unit Batches</h3>
-                <p className="text-xs text-muted">
-                  Individual blood units tracked with batch codes and expiration dates.
-                </p>
-              </div>
-              {canManage && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenUpdate('O-', 'add')}
-                  className="editorial-btn-primary py-1.5 px-3"
-                >
-                  + Log Batch
-                </button>
-              )}
-            </div>
-
-            {batches.length === 0 ? (
-              <div className="p-12 text-center text-muted">
-                <p className="font-display font-bold text-sm text-ink">No Batch Records Yet</p>
-                <p className="text-xs text-muted mt-1">
-                  Use &ldquo;+ Add / Update Units&rdquo; above to log incoming blood bags with expiry dates.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-hairline text-left text-xs">
-                  <thead className="bg-surface text-muted uppercase font-mono text-[10px] font-semibold tracking-wider border-b border-hairline">
-                    <tr>
-                      <th className="px-6 py-3.5">Batch Code</th>
-                      <th className="px-4 py-3.5">Blood Group</th>
-                      <th className="px-4 py-3.5">Units</th>
-                      <th className="px-4 py-3.5">Expiry Date</th>
-                      <th className="px-4 py-3.5">Donor / Source</th>
-                      <th className="px-6 py-3.5">Logged By</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-hairline bg-white">
-                    {batches.map((b) => (
-                      <tr key={b.id} className="hover:bg-surface/60 transition">
-                        <td className="px-6 py-4 font-mono font-bold text-ink">
-                          {b.batch_number || `BATCH-${b.id}`}
-                        </td>
-                        <td className="px-4 py-4">
-                          <span className="px-2.5 py-0.5 rounded bg-rose-50 text-clinical-danger border border-rose-200 font-mono font-bold text-xs">
-                            {b.blood_group}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4 font-mono font-bold text-ink">{b.units} Bags</td>
-                        <td className="px-4 py-4">
-                          <div className="font-mono font-semibold text-ink">{b.expiry_date}</div>
-                          <span className="text-[11px] text-muted">
-                            {b.days_until_expiry !== null && b.days_until_expiry > 0
-                              ? `${b.days_until_expiry} days left`
-                              : 'Expired'}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4 text-xs text-muted">
-                          {b.donor_name || 'Hospital Donation Drive'}
-                        </td>
-                        <td className="px-6 py-4 text-xs text-muted">
-                          {b.recorded_by_name || 'Staff'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {/* Modal: Add / Update Blood Units */}
-      {showUpdateModal && (
-        <div className="fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="editorial-card max-w-md w-full p-6 sm:p-7 shadow-2xl">
-            <div className="flex items-center justify-between pb-4 border-b border-hairline">
-              <div>
-                <span className="editorial-eyebrow">Inventory Update</span>
-                <h3 className="font-display text-lg font-bold text-ink mt-0.5">
-                  Add / Update Blood Units
-                </h3>
-              </div>
+      {/* Low stock notice */}
+      {summary.has_red_alert && criticalCount > 0 && (
+        <div
+          role="alert"
+          className="alert alert-danger flex-col sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <Siren size={16} strokeWidth={1.5} className="mt-px shrink-0 text-danger" />
+            <p>
+              <span className="font-medium">
+                {criticalCount} {criticalCount === 1 ? 'group is' : 'groups are'} below {LOW_AT} units:
+              </span>{' '}
+              {summary.critical_groups.join(', ')}. Call donors of these groups, or log the batches as they arrive.
+            </p>
+          </div>
+          {canManage && (
+            <div className="flex shrink-0 items-center gap-2 pl-6 sm:pl-0">
+              <Link to="/bloodbank/donors" className="btn btn-secondary btn-sm">
+                Call donors
+              </Link>
               <button
                 type="button"
-                onClick={() => setShowUpdateModal(false)}
-                className="text-muted hover:text-ink font-bold text-xl cursor-pointer"
+                onClick={() => handleOpenUpdate(summary.critical_groups[0], 'add')}
+                className="btn btn-primary btn-sm"
               >
-                ×
+                Add units
               </button>
             </div>
-
-            <form onSubmit={handleFormSubmit} className="mt-5 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Blood Group *
-                </label>
-                <select
-                  value={updateForm.blood_group}
-                  onChange={(e) =>
-                    setUpdateForm({ ...updateForm, blood_group: e.target.value })
-                  }
-                  className="editorial-input font-mono font-bold"
-                >
-                  {['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map((bg) => (
-                    <option key={bg} value={bg}>
-                      {bg} ({BLOOD_GROUP_INFO[bg]?.label || bg})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Operation Action *
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setUpdateForm({ ...updateForm, action: 'add' })}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                      updateForm.action === 'add'
-                        ? 'bg-clinical-success text-white border-clinical-success'
-                        : 'bg-white text-muted border-hairline'
-                    }`}
-                  >
-                    + Add Units
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setUpdateForm({ ...updateForm, action: 'set' })}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                      updateForm.action === 'set'
-                        ? 'bg-cobalt text-white border-cobalt'
-                        : 'bg-white text-muted border-hairline'
-                    }`}
-                  >
-                    Set Total
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setUpdateForm({ ...updateForm, action: 'deduct' })}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                      updateForm.action === 'deduct'
-                        ? 'bg-clinical-danger text-white border-clinical-danger'
-                        : 'bg-white text-muted border-hairline'
-                    }`}
-                  >
-                    - Deduct
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Quantity (Units / Bags) *
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  value={updateForm.units}
-                  onChange={(e) =>
-                    setUpdateForm({ ...updateForm, units: e.target.value })
-                  }
-                  className="editorial-input font-mono font-bold"
-                />
-                <span className="text-[11px] text-muted mt-1 block">
-                  1 unit ≈ 450 ml of whole blood.
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Expiry Date *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={updateForm.expiry_date}
-                  onChange={(e) =>
-                    setUpdateForm({ ...updateForm, expiry_date: e.target.value })
-                  }
-                  className="editorial-input"
-                />
-                <span className="text-[11px] text-muted mt-1 block">
-                  Default: 35 days shelf-life at 2°C–6°C.
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Donor / Camp Source (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Voluntary Blood Drive / Donor #104"
-                  value={updateForm.donor_name}
-                  onChange={(e) =>
-                    setUpdateForm({ ...updateForm, donor_name: e.target.value })
-                  }
-                  className="editorial-input"
-                />
-              </div>
-
-              <div className="pt-4 flex justify-end gap-2 border-t border-hairline">
-                <button
-                  type="button"
-                  onClick={() => setShowUpdateModal(false)}
-                  className="editorial-btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={modalLoading}
-                  className="editorial-btn-primary px-5"
-                >
-                  Save Stock &amp; Expiry
-                </button>
-              </div>
-            </form>
-          </div>
+          )}
         </div>
       )}
+
+      {/* Summary Counters */}
+      <div className="stat-row">
+        <div className="stat">
+          <p className="stat-label">Units in the bank</p>
+          <p className="stat-value">{summary.total_units}</p>
+        </div>
+        <div className="stat">
+          <p className="stat-label">Groups below {LOW_AT} units</p>
+          <p className={`stat-value ${criticalCount > 0 ? 'text-danger' : ''}`}>{criticalCount}</p>
+          {criticalCount > 0 && <p className="stat-hint text-danger">Donors needed today</p>}
+        </div>
+        <div className="stat">
+          <p className="stat-label">Batches logged</p>
+          <p className="stat-value">{batches.length}</p>
+        </div>
+        <div className="stat">
+          <p className="stat-label">Oldest bag expires</p>
+          <p className={`mt-1 text-xl leading-7 font-medium ${nextExpiry && nextExpiry.days <= 7 ? 'text-danger' : 'text-ink'}`}>
+            {nextExpiry ? formatDate(nextExpiry.date) : '—'}
+          </p>
+          <p className="stat-hint">
+            {nextExpiry
+              ? nextExpiry.days > 0
+                ? `in ${nextExpiry.days} ${nextExpiry.days === 1 ? 'day' : 'days'}`
+                : 'expired'
+              : 'No expiry recorded'}
+          </p>
+        </div>
+      </div>
+
+      {/* Tab Switcher */}
+      <div role="tablist" aria-label="Stock views" className="tabs">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'cards'}
+          onClick={() => setActiveViewTab('cards')}
+          className={`tab ${activeViewTab === 'cards' ? 'tab-active' : ''}`}
+        >
+          By blood group
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'batches'}
+          onClick={() => setActiveViewTab('batches')}
+          className={`tab ${activeViewTab === 'batches' ? 'tab-active' : ''}`}
+        >
+          Batches ({batches.length})
+        </button>
+      </div>
+
+      {/* 8 ABO/Rh Stock Cards */}
+      {loading ? (
+        <PageLoader label="Loading blood stock" />
+      ) : error ? (
+        <div className="card p-6 text-center">
+          <p className="text-sm text-ink">{error}</p>
+          <button type="button" onClick={() => fetchStock()} className="btn btn-secondary mt-4">
+            Try again
+          </button>
+        </div>
+      ) : activeViewTab === 'cards' ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {stockList.map((item) => {
+            const isLow = item.units_available < LOW_AT;
+            const daysLeft = item.days_until_expiry;
+            const expiresSoon = daysLeft !== null && daysLeft <= 7;
+            const fillPct = Math.min(100, Math.round((item.units_available / 10) * 100));
+
+            return (
+              <div
+                key={item.blood_group}
+                className={`card flex flex-col p-5 ${isLow ? 'ring-danger-line' : ''}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="token-code text-3xl leading-10 text-ink">{item.blood_group}</p>
+                  {isLow ? (
+                    <span className="badge badge-danger">Below {LOW_AT} units</span>
+                  ) : (
+                    <span className="badge badge-neutral">In stock</span>
+                  )}
+                </div>
+
+                <div className="mt-3 flex items-baseline gap-2">
+                  <span className={`text-[32px] leading-10 font-medium ${isLow ? 'text-danger' : 'text-ink'}`}>
+                    {item.units_available}
+                  </span>
+                  <span className="text-sm text-muted">
+                    {item.units_available === 1 ? 'unit' : 'units'}
+                  </span>
+                </div>
+
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-raised">
+                  <div
+                    className={`h-full rounded-full ${isLow ? 'bg-danger' : 'bg-cobalt'}`}
+                    style={{ width: `${fillPct}%` }}
+                  />
+                </div>
+
+                <p className="mt-4 text-[13px] leading-[18px] text-ink">
+                  Can be given to <span className="font-medium">{CAN_GIVE_TO[item.blood_group] || 'matching patients'}</span>.
+                </p>
+                {isLow && (
+                  <p className="mt-1 text-[13px] leading-[18px] text-danger">
+                    Call donors of this group.
+                  </p>
+                )}
+
+                <div className="mt-auto border-t border-hairline pt-3">
+                  <div className="flex items-center justify-between gap-2 text-[13px]">
+                    <span className="text-muted">Oldest bag</span>
+                    <span className={expiresSoon ? 'text-danger' : 'text-ink'}>
+                      {item.expiry_date ? (
+                        <>
+                          {formatDate(item.expiry_date)}
+                          {daysLeft !== null && daysLeft !== undefined && (
+                            <span className="text-muted"> · {daysLeft > 0 ? `${daysLeft}d` : 'expired'}</span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-muted">Not recorded</span>
+                      )}
+                    </span>
+                  </div>
+
+                  {canManage && (
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenUpdate(item.blood_group, 'add')}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        Add units
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenUpdate(item.blood_group, 'set')}
+                        className="btn btn-quiet btn-sm"
+                      >
+                        Set total
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        /* Batch Ledger Table */
+        <div className="card overflow-hidden">
+          <div className="card-header">
+            <h2 className="card-title">Batches</h2>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => handleOpenUpdate('O+', 'add')}
+                className="btn btn-secondary btn-sm"
+              >
+                Log a batch
+              </button>
+            )}
+          </div>
+
+          {batches.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="text-base font-semibold text-ink">No batches logged yet</h3>
+              <p className="mt-1 text-[13px]">Each delivery of blood bags is logged with its batch number and expiry date.</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th scope="col" className="th">Batch</th>
+                    <th scope="col" className="th">Blood group</th>
+                    <th scope="col" className="th text-right">Units</th>
+                    <th scope="col" className="th">Expires</th>
+                    <th scope="col" className="th">Donor or camp</th>
+                    <th scope="col" className="th">Logged by</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {batches.map((b) => {
+                    const expired = b.days_until_expiry !== null && b.days_until_expiry <= 0;
+                    return (
+                      <tr key={b.id} className="transition-colors hover:bg-raised/60">
+                        <td className="td font-mono font-medium text-ink">{b.batch_number || `BATCH-${b.id}`}</td>
+                        <td className="td">
+                          <span className="badge badge-neutral font-mono">{b.blood_group}</span>
+                        </td>
+                        <td className="td text-right font-mono font-medium text-ink">{b.units}</td>
+                        <td className="td">
+                          {b.expiry_date ? (
+                            <>
+                              <span className={expired ? 'text-danger' : 'text-ink'}>{formatDate(b.expiry_date)}</span>
+                              <span className="text-muted">
+                                {b.days_until_expiry === null
+                                  ? ''
+                                  : b.days_until_expiry > 0
+                                    ? ` · ${b.days_until_expiry} days left`
+                                    : ' · expired'}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-muted">Not recorded</span>
+                          )}
+                        </td>
+                        <td className="td">{b.donor_name || 'Not recorded'}</td>
+                        <td className="td">{b.recorded_by_name || 'Not recorded'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Modal: Add / Update Blood Units */}
+      <Modal
+        open={showUpdateModal}
+        onClose={() => setShowUpdateModal(false)}
+        title={`${modalTitle} · ${updateForm.blood_group}`}
+        subtitle="Each change is saved with the batch's expiry date."
+      >
+        <form onSubmit={handleFormSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="stock-group" className="label">Blood group</label>
+            <select
+              id="stock-group"
+              value={updateForm.blood_group}
+              onChange={(e) => setUpdateForm({ ...updateForm, blood_group: e.target.value })}
+              className="input font-mono font-medium"
+            >
+              {GROUPS.map((bg) => (
+                <option key={bg} value={bg}>
+                  {bg}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <p className="label">Change</p>
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Change">
+              {ACTIONS.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  aria-pressed={updateForm.action === a.id}
+                  onClick={() =>
+                    setUpdateForm({ ...updateForm, action: a.id, units: a.id === 'set' ? 10 : 2 })
+                  }
+                  className={`seg ${updateForm.action === a.id ? 'seg-active' : ''}`}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="stock-units" className="label">Units</label>
+            <input
+              id="stock-units"
+              type="number"
+              min="1"
+              required
+              value={updateForm.units}
+              onChange={(e) => setUpdateForm({ ...updateForm, units: e.target.value })}
+              className="input font-mono font-medium"
+            />
+            <p className="field-hint">One unit is about 450 ml of whole blood.</p>
+          </div>
+
+          <div>
+            <label htmlFor="stock-expiry" className="label">Expiry date</label>
+            <input
+              id="stock-expiry"
+              type="date"
+              required
+              value={updateForm.expiry_date}
+              onChange={(e) => setUpdateForm({ ...updateForm, expiry_date: e.target.value })}
+              className="input"
+            />
+            <p className="field-hint">Whole blood keeps for 35 days at 2°C to 6°C.</p>
+          </div>
+
+          <div>
+            <label htmlFor="stock-source" className="label">
+              Donor or camp <span className="font-normal text-faint">(optional)</span>
+            </label>
+            <input
+              id="stock-source"
+              type="text"
+              placeholder="Donor 104, or the name of the camp"
+              value={updateForm.donor_name}
+              onChange={(e) => setUpdateForm({ ...updateForm, donor_name: e.target.value })}
+              className="input"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setShowUpdateModal(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={modalLoading} className="btn btn-primary">
+              {modalLoading ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

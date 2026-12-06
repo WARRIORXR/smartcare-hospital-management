@@ -1,20 +1,28 @@
 /**
  * src/pages/records/MedicalRecordsPage.jsx
  * ----------------------------------------
- * Module 4: Prescriptions, Visit Notes & Lab Reports (with secure file upload/download).
- * Supports URL pre-filling via ?patient=<id>&new=1 from Doctor Consultation Room.
+ * Prescriptions, visit notes and lab reports, with their attachments.
+ * Clinicians write records on /records/new; a link with ?new=1 opens it.
  */
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Download, Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useLanguage } from '../../context/LanguageContext';
 import clinicalService from '../../services/clinicalService';
-import hospitalService from '../../services/hospitalService';
+import PageLoader from '../../components/common/PageLoader';
+import { useToast } from '../../context/ToastContext';
+import { formatDate } from '../../utils/format';
+
+const TYPE_BADGE = {
+  prescription: 'badge-accent',
+  visit_note: 'badge-neutral',
+  lab_report: 'badge-warning',
+};
 
 const MedicalRecordsPage = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
-  const { t } = useLanguage();
+  const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -27,113 +35,46 @@ const MedicalRecordsPage = () => {
   const urlOpenNew = searchParams.get('new') === '1';
 
   const [records, setRecords] = useState([]);
-  const [patients, setPatients] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [filterType, setFilterType] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [msg, setMsg] = useState({ type: '', text: '' });
-  const submittingRef = useRef(false);
 
-  const [showModal, setShowModal] = useState(false);
-  const [formData, setFormData] = useState({
-    patient: urlPatientId,
-    record_type: 'prescription',
-    title: '',
-    diagnosis: '',
-    visit_notes: '',
-    medicineName: '',
-    dosage: '1 Tablet',
-    frequency: 'Twice Daily (BD)',
-    duration: '5 days',
-  });
-  const [attachment, setAttachment] = useState(null);
-
+  // Other pages link here with ?new=1 to start a record for a patient.
   useEffect(() => {
-    if (isClinician && urlPatientId) {
-      setFormData((prev) => ({ ...prev, patient: urlPatientId }));
-      if (urlOpenNew) setShowModal(true);
-    }
-  }, [isClinician, urlPatientId, urlOpenNew]);
+    if (!isClinician || !urlOpenNew) return;
+    navigate(`/records/new${urlPatientId ? `?patient=${urlPatientId}` : ''}`, { replace: true });
+  }, [isClinician, urlOpenNew, urlPatientId, navigate]);
 
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(false);
       const recs = await clinicalService.getRecords();
       setRecords(recs || []);
-      if (isClinician) {
-        const pats = await hospitalService.getPatients();
-        setPatients(pats || []);
-      }
     } catch (err) {
       console.error('Failed to load medical records', err);
-      setMsg({ type: 'error', text: 'Failed to load medical records.' });
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
-  }, [isClinician]);
+  }, []);
 
   useEffect(() => {
     if (!isAuthorizedRecords) return;
     loadData();
   }, [isAuthorizedRecords, loadData]);
 
-  if (authLoading) return <div className="p-8 text-center text-muted text-sm">Checking authorization...</div>;
+  if (authLoading) return <PageLoader />;
   if (!isAuthorizedRecords) {
     return <Navigate to="/dashboard" replace />;
   }
 
-  const handleCreate = async (e) => {
-    e.preventDefault();
-    if (submittingRef.current) return;
-    submittingRef.current = true;
-    setMsg({ type: '', text: '' });
+  const downloadReport = async (rec) => {
     try {
-      setSubmitting(true);
-      const fd = new FormData();
-      fd.append('patient', formData.patient);
-      fd.append('record_type', formData.record_type);
-      fd.append('title', formData.title);
-      fd.append('diagnosis', formData.diagnosis);
-      fd.append('visit_notes', formData.visit_notes);
-
-      const rxItems = formData.medicineName.trim()
-        ? [{
-            medicine: formData.medicineName.trim(),
-            dosage: formData.dosage,
-            frequency: formData.frequency,
-            duration: formData.duration,
-          }]
-        : [];
-      fd.append('prescription_items', JSON.stringify(rxItems));
-
-      if (attachment) {
-        fd.append('attachment', attachment);
-      }
-
-      await clinicalService.createRecord(fd, true);
-      setMsg({ type: 'success', text: 'Medical record saved securely and logged to Audit Trail.' });
-      setShowModal(false);
-      setAttachment(null);
-      setFormData({
-        patient: '',
-        record_type: 'prescription',
-        title: '',
-        diagnosis: '',
-        visit_notes: '',
-        medicineName: '',
-        dosage: '1 Tablet',
-        frequency: 'Twice Daily (BD)',
-        duration: '5 days',
-      });
-      await loadData();
-    } catch (err) {
-      console.error('Create record error', err);
-      const detail = err.response?.data?.attachment?.[0] || err.response?.data?.detail || 'Failed to save medical record.';
-      setMsg({ type: 'error', text: detail });
-    } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
+      await clinicalService.downloadLabReport(rec.id, rec.attachment_name || `report_${rec.id}.pdf`);
+    } catch {
+      showToast('Could not download the report.', 'error');
     }
   };
 
@@ -150,324 +91,170 @@ const MedicalRecordsPage = () => {
     );
   });
 
+  const countOf = (type) => records.filter((r) => r.record_type === type).length;
+  const tabs = [
+    { id: 'all', label: 'All', count: records.length },
+    { id: 'prescription', label: 'Prescriptions', count: countOf('prescription') },
+    { id: 'visit_note', label: 'Visit notes', count: countOf('visit_note') },
+    { id: 'lab_report', label: 'Lab reports', count: countOf('lab_report') },
+  ];
+
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header Strip */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-6 border-b border-hairline">
-        <div className="space-y-1.5">
-          <span className="editorial-eyebrow">Clinical Documentation · Audited PHI</span>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">{t('medicalRecordsTitle')}</h1>
-          <p className="text-xs sm:text-sm text-muted">
+    <div className="page space-y-6 py-8">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Medical records</h1>
+          <p className="page-desc">
             {isClinician
-              ? 'Write visit notes, prescriptions, and upload encrypted lab reports. Every view is logged.'
-              : 'Review your prescriptions, consultation notes, and download verified lab reports.'}
+              ? 'Visit notes, prescriptions and lab reports. Write a record, then invoice the visit.'
+              : 'Your prescriptions, visit notes and lab reports.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isClinician ? (
-            <>
-              <button
-                type="button"
-                onClick={() => navigate('/billing')}
-                className="editorial-btn-secondary"
-              >
-                Go to Billing →
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate(urlPatientId ? `/records/new?patient=${urlPatientId}` : '/records/new')}
-                className="editorial-btn-primary"
-              >
-                + Write Rx / Lab Record
-              </button>
-            </>
-          ) : (
+        {isClinician && (
+          <div className="page-actions">
+            <button type="button" onClick={() => navigate('/billing')} className="btn btn-secondary">
+              Billing
+            </button>
             <button
               type="button"
-              onClick={() => navigate('/billing')}
-              className="editorial-btn-primary"
+              onClick={() => navigate(urlPatientId ? `/records/new?patient=${urlPatientId}` : '/records/new')}
+              className="btn btn-primary"
             >
-              View Bills &amp; Receipts →
+              Write a record
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Filter Tabs & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-hairline pb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {[
-            { id: 'all', label: `All Records (${records.length})` },
-            { id: 'prescription', label: 'Prescriptions' },
-            { id: 'visit_note', label: 'Visit Notes' },
-            { id: 'lab_report', label: 'Lab Reports' },
-          ].map((tab) => (
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div role="tablist" aria-label="Records by type" className="tabs">
+          {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={filterType === tab.id}
               onClick={() => setFilterType(tab.id)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition border cursor-pointer ${
-                filterType === tab.id
-                  ? 'bg-cobalt text-white border-cobalt'
-                  : 'bg-white border-hairline text-muted hover:text-ink hover:bg-surface'
-              }`}
+              className={`tab ${filterType === tab.id ? 'tab-active' : ''}`}
             >
               {tab.label}
+              <span className="font-mono text-muted">{tab.count}</span>
             </button>
           ))}
         </div>
 
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search diagnosis, title, doctor, PAT-ID..."
-          className="editorial-input py-1.5 px-3 text-xs sm:w-72"
-        />
+        <div className="relative pb-2">
+          <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input
+            type="search"
+            aria-label="Search records"
+            placeholder="Search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="input h-8 w-56 pl-9 text-[13px] [&::-webkit-search-cancel-button]:appearance-none"
+          />
+        </div>
       </div>
 
-      {msg.text && (
-        <div
-          className={`p-3.5 rounded-xl text-xs font-semibold border ${
-            msg.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-clinical-success'
-              : 'bg-rose-50 border-rose-200 text-clinical-danger'
-          }`}
-        >
-          {msg.text}
+      {loadError ? (
+        <div className="alert alert-danger">
+          <p>
+            Could not load the records.{' '}
+            <button type="button" onClick={loadData} className="cursor-pointer font-medium text-cobalt hover:underline">
+              Try again
+            </button>
+          </p>
         </div>
-      )}
-
-      {loading ? (
-        <div className="py-16 text-center text-muted text-sm">Loading medical records...</div>
+      ) : loading ? (
+        <PageLoader label="Loading medical records" />
       ) : filtered.length === 0 ? (
-        <div className="editorial-card p-12 text-center text-muted text-sm">
-          No medical records found for this filter.
+        <div className="card empty-state">
+          <h3 className="text-base font-semibold text-ink">{records.length === 0 ? 'No records yet' : 'No records match'}</h3>
+          <p className="mt-1 text-[13px]">
+            {records.length === 0
+              ? isClinician
+                ? 'Records you write appear here.'
+                : 'Records from your visits appear here.'
+              : 'Try another type or search.'}
+          </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {filtered.map((rec) => (
-            <div key={rec.id} className="editorial-card p-6 flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`font-mono px-2.5 py-0.5 rounded text-[10px] font-bold uppercase border ${
-                      rec.record_type === 'prescription'
-                        ? 'bg-cobalt-tint text-cobalt border-cobalt/20'
-                        : rec.record_type === 'lab_report'
-                        ? 'bg-amber-50 text-clinical-warning border-amber-200'
-                        : 'bg-emerald-50 text-clinical-success border-emerald-200'
-                    }`}
-                  >
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {filtered.map((rec) => {
+            const items = Array.isArray(rec.prescription_items) ? rec.prescription_items : [];
+            return (
+              <li key={rec.id} className="card flex flex-col p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <span className={`badge mt-0.5 self-start ${TYPE_BADGE[rec.record_type] || 'badge-neutral'}`}>
                     {rec.record_type_display || rec.record_type}
                   </span>
-                  <span className="font-mono text-[11px] text-muted">
-                    {new Date(rec.created_at).toLocaleDateString()}
-                  </span>
+                  <span className="text-[13px] text-muted">{rec.created_at ? formatDate(rec.created_at) : ''}</span>
                 </div>
 
-                <div>
-                  <h3 className="font-display text-base font-bold text-ink">{rec.title}</h3>
-                  <p className="text-xs text-muted mt-0.5">
-                    Patient: <strong className="text-ink">{rec.patient_name}</strong>{' '}
-                    <span className="font-mono">({rec.patient_code})</span> · {rec.doctor_name}
-                  </p>
-                </div>
+                <h2 className="mt-3 text-base font-semibold text-ink">{rec.title}</h2>
+                <p className="mt-0.5 text-[13px] text-muted">
+                  {isClinician && (
+                    <>
+                      <span className="text-ink">{rec.patient_name}</span>
+                      {rec.patient_code && <span className="font-mono"> · {rec.patient_code}</span>}
+                      {' · '}
+                    </>
+                  )}
+                  {rec.doctor_name}
+                </p>
 
                 {rec.diagnosis && (
-                  <p className="text-xs font-semibold text-ink bg-surface px-3 py-2 rounded-lg border border-hairline">
-                    Diagnosis: {rec.diagnosis}
+                  <p className="mt-3 text-sm text-ink">
+                    <span className="text-muted">Diagnosis</span> {rec.diagnosis}
                   </p>
                 )}
+                {rec.visit_notes && <p className="mt-2 text-[13px] leading-[18px] text-muted">{rec.visit_notes}</p>}
 
-                {rec.visit_notes && (
-                  <p className="text-xs text-muted leading-relaxed">{rec.visit_notes}</p>
+                {items.length > 0 && (
+                  <dl className="mt-3 space-y-1.5 border-t border-hairline pt-3">
+                    {items.map((item, i) => (
+                      <div key={i} className="flex items-baseline justify-between gap-4 text-sm">
+                        <dt className="font-medium text-ink">{item.medicine}</dt>
+                        <dd className="shrink-0 text-right text-[13px] text-muted">
+                          {[item.dosage, item.frequency, item.duration].filter(Boolean).join(' · ')}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
                 )}
 
-                {Array.isArray(rec.prescription_items) && rec.prescription_items.length > 0 && (
-                  <div className="bg-cobalt-tint/40 border border-cobalt/15 rounded-xl p-3.5 space-y-2">
-                    <p className="font-mono text-[10px] font-bold uppercase text-cobalt">Medications Prescribed</p>
-                    <ul className="space-y-1.5">
-                      {rec.prescription_items.map((item, i) => (
-                        <li key={i} className="text-xs text-ink flex justify-between gap-2">
-                          <span className="font-semibold">{item.medicine}</span>
-                          <span className="text-muted font-mono text-[11px]">
-                            {item.dosage} · {item.frequency} ({item.duration})
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-
-              {(rec.has_attachment || isClinician) && (
-                <div className="pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-2">
-                  {rec.has_attachment ? (
-                    <>
-                      <span className="text-xs text-muted font-mono truncate max-w-[200px]">
-                        {rec.attachment_name || 'Lab Report'}
-                      </span>
+                {(rec.has_attachment || (isClinician && rec.patient)) && (
+                  <div className="mt-auto pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
+                    <span className="min-w-0">
+                      {rec.has_attachment && (
+                        <button
+                          type="button"
+                          onClick={() => downloadReport(rec)}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <Download size={14} strokeWidth={1.5} />
+                          <span className="max-w-[180px] truncate">{rec.attachment_name || 'Report'}</span>
+                        </button>
+                      )}
+                    </span>
+                    {isClinician && rec.patient && (
                       <button
                         type="button"
-                        onClick={() => clinicalService.downloadLabReport(rec.id, rec.attachment_name || `report_${rec.id}.pdf`)}
-                        className="editorial-btn-secondary py-1.5 px-3"
+                        onClick={() => navigate(`/billing/new?patient=${rec.patient}`)}
+                        className="cursor-pointer text-[13px] font-medium text-cobalt hover:underline"
                       >
-                        Download Report ↓
+                        Invoice this visit
                       </button>
-                    </>
-                  ) : (
-                    <span className="text-[11px] text-muted">Clinical Entry Saved</span>
-                  )}
-                  {isClinician && rec.patient && (
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/billing?patient=${rec.patient}&new=1`)}
-                      className="text-xs font-semibold text-cobalt hover:underline cursor-pointer"
-                    >
-                      Generate Invoice →
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {showModal && isClinician && (
-        <div className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="editorial-card max-w-lg w-full p-6 sm:p-7 shadow-2xl my-8">
-            <div className="flex justify-between items-center mb-4 pb-3 border-b border-hairline">
-              <h3 className="font-display text-lg font-bold text-ink">Create Clinical Record</h3>
-              <button type="button" onClick={() => setShowModal(false)} className="text-muted hover:text-ink text-xl font-bold cursor-pointer">×</button>
-            </div>
-            <form onSubmit={handleCreate} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Patient *</label>
-                <select
-                  required
-                  value={formData.patient}
-                  onChange={(e) => setFormData({ ...formData, patient: e.target.value })}
-                  className="editorial-input"
-                >
-                  <option value="">Select Patient</option>
-                  {patients.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.user?.first_name} {p.user?.last_name} ({p.patient_id})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Record Type</label>
-                  <select
-                    value={formData.record_type}
-                    onChange={(e) => setFormData({ ...formData, record_type: e.target.value })}
-                    className="editorial-input"
-                  >
-                    <option value="prescription">Prescription</option>
-                    <option value="visit_note">Visit Note</option>
-                    <option value="lab_report">Lab Report</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Diagnosis</label>
-                  <input
-                    type="text"
-                    value={formData.diagnosis}
-                    onChange={(e) => setFormData({ ...formData, diagnosis: e.target.value })}
-                    placeholder="e.g. Viral Fever"
-                    className="editorial-input"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Record Title *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  placeholder="e.g. Outpatient Consultation & Prescription"
-                  className="editorial-input"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Clinical Visit Notes</label>
-                <textarea
-                  rows="2"
-                  value={formData.visit_notes}
-                  onChange={(e) => setFormData({ ...formData, visit_notes: e.target.value })}
-                  placeholder="Observations, vitals, instructions..."
-                  className="editorial-input resize-none"
-                />
-              </div>
-              <div className="p-3.5 rounded-xl bg-surface border border-hairline space-y-2.5">
-                <p className="font-mono text-[10px] font-bold text-cobalt uppercase tracking-wider">Medication (Optional)</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={formData.medicineName}
-                    onChange={(e) => setFormData({ ...formData, medicineName: e.target.value })}
-                    placeholder="Medicine name & mg"
-                    className="editorial-input py-1.5 px-2.5 text-xs"
-                  />
-                  <input
-                    type="text"
-                    value={formData.dosage}
-                    onChange={(e) => setFormData({ ...formData, dosage: e.target.value })}
-                    placeholder="Dosage"
-                    className="editorial-input py-1.5 px-2.5 text-xs"
-                  />
-                  <input
-                    type="text"
-                    value={formData.frequency}
-                    onChange={(e) => setFormData({ ...formData, frequency: e.target.value })}
-                    placeholder="Frequency"
-                    className="editorial-input py-1.5 px-2.5 text-xs"
-                  />
-                  <input
-                    type="text"
-                    value={formData.duration}
-                    onChange={(e) => setFormData({ ...formData, duration: e.target.value })}
-                    placeholder="Duration"
-                    className="editorial-input py-1.5 px-2.5 text-xs"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
-                  Lab Report Attachment (.pdf, .png, .jpg — Max 5MB)
-                </label>
-                <input
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.txt"
-                  onChange={(e) => setAttachment(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-muted"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-hairline">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="editorial-btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="editorial-btn-primary px-5"
-                >
-                  {submitting ? 'Saving...' : 'Save Medical Record'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+                    )}
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );

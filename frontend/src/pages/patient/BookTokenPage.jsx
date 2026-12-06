@@ -1,18 +1,28 @@
 /**
  * src/pages/patient/BookTokenPage.jsx
  * -----------------------------------
- * Dedicated page for patients to book an OPD Token.
- * Displays:
- *  - Department filter pills
- *  - Doctor list with LIVE QUEUE LOAD (how many patients are waiting)
- *  - Book Token button triggering consultation priority selection
+ * Patients compare today's queues and open the booking form for a doctor.
+ * Shows a department filter, a search box and one card per doctor with the
+ * live number of waiting patients.
  */
 
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
+import { Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import hospitalService from '../../services/hospitalService';
-import BookTokenModal from '../../components/opd/BookTokenModal';
+import PageLoader from '../../components/common/PageLoader';
+import Avatar from '../../components/common/Avatar';
+import { formatMoney } from '../../utils/format';
+
+// Assumes 15 minutes per patient when a doctor has not set an average.
+const DEFAULT_CONSULT_MINUTES = 15;
+
+const queueBadge = (count) => {
+  if (count === 0) return { cls: 'badge-success', text: 'No wait' };
+  if (count <= 3) return { cls: 'badge-accent', text: `${count} waiting` };
+  return { cls: 'badge-warning', text: `Busy, ${count} waiting` };
+};
 
 const BookTokenPage = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
@@ -26,12 +36,8 @@ const BookTokenPage = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
 
-  // Booking modal state
-  const [selectedDoctorForBooking, setSelectedDoctorForBooking] = useState(null);
-
-  // Load departments and available doctors
   useEffect(() => {
-    if (!isPatient) return;
+    if (!isPatient) return undefined;
     const fetchData = async () => {
       try {
         setLoading(true);
@@ -48,225 +54,138 @@ const BookTokenPage = () => {
       }
     };
     fetchData();
+    return undefined;
   }, [isPatient]);
 
-  // Defensive Guard: Only Patients can book tokens
-  if (authLoading) {
-    return <div className="p-8 text-center text-gray-500">Checking authorization...</div>;
-  }
-  if (!isPatient) {
-    return <Navigate to="/dashboard" replace />;
-  }
+  if (authLoading) return <PageLoader />;
+  if (!isPatient) return <Navigate to="/dashboard" replace />;
 
-  // Filter doctors by selected department & search term
   const filteredDoctors = doctors.filter((doc) => {
-    const matchesDept = selectedDeptId ? doc.department === parseInt(selectedDeptId) : true;
+    const matchesDept = selectedDeptId ? doc.department === parseInt(selectedDeptId, 10) : true;
+    const term = searchTerm.toLowerCase();
     const matchesSearch =
-      doc.doctor_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (doc.specialization && doc.specialization.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (doc.department_name && doc.department_name.toLowerCase().includes(searchTerm.toLowerCase()));
+      doc.doctor_name.toLowerCase().includes(term) ||
+      (doc.specialization && doc.specialization.toLowerCase().includes(term)) ||
+      (doc.department_name && doc.department_name.toLowerCase().includes(term));
     return matchesDept && matchesSearch;
   });
 
-  const getQueueLoadBadge = (count) => {
-    if (count === 0) {
-      return {
-        bg: 'bg-emerald-50 text-clinical-success border-emerald-200',
-        text: 'No Wait · Direct Entry',
-      };
-    }
-    if (count <= 3) {
-      return {
-        bg: 'bg-cobalt-tint text-cobalt border-cobalt/20',
-        text: `Low Queue · ${count} waiting`,
-      };
-    }
-    return {
-      bg: 'bg-amber-50 text-clinical-warning border-amber-200',
-      text: `Busy · ${count} waiting`,
-    };
-  };
+  const chipClass = (active) =>
+    `flex h-8 shrink-0 items-center rounded-md px-3 text-[13px] font-medium transition-colors cursor-pointer ${
+      active ? 'bg-cobalt-tint text-cobalt' : 'text-muted hover:bg-raised hover:text-ink'
+    }`;
 
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header Strip */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-6 border-b border-hairline">
-        <div className="space-y-1.5">
-          <span className="editorial-eyebrow">Step 2 · OPD Appointment &amp; Live Queue</span>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-            Book Consultation Token or Time Slot
-          </h1>
-          <p className="text-xs sm:text-sm text-muted">
-            Compare live doctor queue wait times below or pick an advance date and time slot up to 30 days ahead.
-          </p>
+    <div className="page py-8 space-y-6">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Book a token or a slot</h1>
+          <p className="page-desc">Compare today’s queues, or reserve a time slot up to 30 days ahead.</p>
         </div>
-        <div className="flex flex-wrap gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => navigate('/patient/doctors')}
-            className="editorial-btn-secondary"
-          >
-            Doctor Directory
+        <div className="page-actions">
+          <button type="button" onClick={() => navigate('/patient/doctors')} className="btn btn-secondary">
+            Doctors
           </button>
-          <button
-            type="button"
-            onClick={() => navigate('/patient/tokens')}
-            className="editorial-btn-primary"
-          >
-            My Active Passes →
+          <button type="button" onClick={() => navigate('/patient/tokens')} className="btn btn-primary">
+            My passes
           </button>
         </div>
       </div>
 
-      {/* Department Filter Pills */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="font-mono text-[10px] font-semibold text-muted uppercase tracking-wider">
-            Filter by Department
-          </span>
-          <span className="font-mono text-[11px] text-muted">
-            {departments.length} Specialties
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => setSelectedDeptId('')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition border cursor-pointer ${
-              selectedDeptId === ''
-                ? 'bg-cobalt text-white border-cobalt'
-                : 'bg-white text-ink border-hairline hover:bg-surface'
-            }`}
-          >
-            All Departments ({doctors.length})
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="scroll-x flex items-center gap-1" role="group" aria-label="Filter by department">
+          <button type="button" onClick={() => setSelectedDeptId('')} className={chipClass(selectedDeptId === '')}>
+            All departments
           </button>
-
           {departments.map((dept) => {
+            const id = dept.id.toString();
             const count = doctors.filter((d) => d.department === dept.id).length;
             return (
               <button
                 key={dept.id}
                 type="button"
-                onClick={() => setSelectedDeptId(dept.id.toString())}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition border cursor-pointer ${
-                  selectedDeptId === dept.id.toString()
-                    ? 'bg-cobalt text-white border-cobalt'
-                    : 'bg-white text-ink border-hairline hover:bg-surface'
-                }`}
+                onClick={() => setSelectedDeptId(id)}
+                aria-pressed={selectedDeptId === id}
+                className={chipClass(selectedDeptId === id)}
               >
-                {dept.name} ({count})
+                {dept.name}
+                <span className="ml-1.5 text-xs text-faint">{count}</span>
               </button>
             );
           })}
         </div>
-      </div>
 
-      {/* Search Bar */}
-      <div>
-        <input
-          type="text"
-          placeholder="Search doctor by name, specialty, or clinic room..."
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          className="editorial-input"
-        />
-      </div>
-
-      {/* Doctors List with Live Queue Load */}
-      {loading ? (
-        <div className="flex justify-center items-center py-20">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cobalt"></div>
+        <div className="relative lg:w-72">
+          <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+          <input
+            type="search"
+            aria-label="Search doctors"
+            placeholder="Search doctors"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="input pl-9"
+          />
         </div>
+      </div>
+
+      {loading ? (
+        <PageLoader label="Loading doctors" />
       ) : filteredDoctors.length === 0 ? (
-        <div className="editorial-card p-12 text-center">
-          <h3 className="font-display text-lg font-bold text-ink">No doctors available</h3>
-          <p className="text-xs text-muted mt-1">
-            Try choosing a different department or clearing your search term.
-          </p>
+        <div className="card empty-state">
+          <h2 className="text-base font-semibold text-ink">No doctors match</h2>
+          <p className="mt-1 text-[13px]">Try another department or clear your search.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filteredDoctors.map((doc) => {
-            const queueBadge = getQueueLoadBadge(doc.waiting_patients_count || 0);
-            const estWait = (doc.waiting_patients_count || 0) * (doc.avg_consult_minutes || 15);
-
+            const waiting = doc.waiting_patients_count || 0;
+            const estWait = waiting * (doc.avg_consult_minutes || DEFAULT_CONSULT_MINUTES);
+            const badge = queueBadge(waiting);
             return (
-              <div
-                key={doc.id}
-                className="editorial-card p-6 flex flex-col justify-between hover:border-cobalt/40"
-              >
-                <div>
-                  <div className="flex justify-between items-start gap-2 mb-3">
-                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded bg-cobalt-tint text-cobalt border border-cobalt/15">
-                      {doc.department_name}
-                    </span>
-                    <span className="font-mono text-[11px] font-semibold text-ink bg-surface px-2.5 py-1 rounded border border-hairline">
-                      {doc.room_number || 'Room 101'}
-                    </span>
+              <li key={doc.id} className="card flex flex-col p-5">
+                <div className="flex items-start gap-3">
+                  <Avatar name={doc.doctor_name} />
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-base font-semibold leading-6 text-ink">{doc.doctor_name}</h2>
+                    <p className="min-h-[36px] text-[13px] leading-[18px] text-muted">{doc.specialization}</p>
+                    <p className="mt-0.5 text-xs text-faint">
+                      {[doc.department_name, doc.room_number].filter(Boolean).join(' · ')}
+                    </p>
                   </div>
-
-                  <h3 className="font-display text-lg font-bold text-ink">
-                    {doc.doctor_name}
-                  </h3>
-                  <p className="text-xs text-muted mt-0.5">
-                    {doc.specialization} · {doc.qualification || 'MBBS'}
-                  </p>
-
-                  {/* Live Queue Box */}
-                  <div className="my-4 p-3.5 rounded-xl border border-hairline bg-surface space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">
-                        Live Queue
-                      </span>
-                      <span className={`font-mono text-[10px] font-semibold px-2 py-0.5 rounded border ${queueBadge.bg}`}>
-                        {queueBadge.text}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-center">
-                      <div className="bg-white p-2 rounded-lg border border-hairline">
-                        <span className="block font-mono text-[10px] text-muted uppercase">Waiting</span>
-                        <span className="font-display text-base font-bold text-ink">
-                          {doc.waiting_patients_count || 0}
-                        </span>
-                      </div>
-                      <div className="bg-white p-2 rounded-lg border border-hairline">
-                        <span className="block font-mono text-[10px] text-muted uppercase">Est. Wait</span>
-                        <span className="font-display text-base font-bold text-cobalt">
-                          ~{estWait}m
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs text-muted pt-1">
-                    <span>Avg Consult: <strong className="text-ink">{doc.avg_consult_minutes || 15}m</strong></span>
-                    <span>Fee: <strong className="font-mono text-clinical-success font-bold">₹{doc.consultation_fee}</strong></span>
-                  </div>
+                  <span className={`badge ${badge.cls}`}>{badge.text}</span>
                 </div>
 
-                <div className="mt-5 pt-4 border-t border-hairline">
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/patient/book-slot/${doc.id}`)}
-                    className="w-full editorial-btn-primary py-2.5"
-                  >
-                    Reserve Slot / Token →
-                  </button>
-                </div>
-              </div>
+                <dl className="mt-4 grid grid-cols-3 gap-3 border-y border-hairline py-3">
+                  <div>
+                    <dt className="text-xs text-faint">Waiting</dt>
+                    <dd className="mt-0.5 text-lg font-medium text-ink">{waiting}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-faint">Est. wait</dt>
+                    <dd className="mt-0.5 text-lg font-medium text-ink">{estWait} min</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-faint">Fee</dt>
+                    <dd className="mt-0.5 text-lg font-medium text-ink">{formatMoney(doc.consultation_fee)}</dd>
+                  </div>
+                </dl>
+
+                <p className="mt-3 text-xs text-faint">
+                  {doc.avg_consult_minutes ? `About ${doc.avg_consult_minutes} minutes per patient` : 'Walk-in and advance slots'}
+                  {doc.qualification ? ` · ${doc.qualification}` : ''}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => navigate(`/patient/book-slot/${doc.id}`)}
+                  className="btn btn-primary mt-4 w-full"
+                >
+                  Book
+                </button>
+              </li>
             );
           })}
-        </div>
-      )}
-
-      {/* Booking Modal with priority selection */}
-      {selectedDoctorForBooking && (
-        <BookTokenModal
-          doctor={selectedDoctorForBooking}
-          onClose={() => setSelectedDoctorForBooking(null)}
-        />
+        </ul>
       )}
     </div>
   );

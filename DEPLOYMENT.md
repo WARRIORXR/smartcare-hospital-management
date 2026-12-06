@@ -1,79 +1,101 @@
 # SmartCare HMS — Deployment & Operations Guide
 
-> **Disclaimer:** Hosted demo instances use strictly synthetic fake data (`DEMO_MODE=True`) and intentionally disable live admin demo logins (`ALLOW_DEMO_ADMIN=False`). Never deploy with `DEMO_MODE=True` or weak passwords if handling real patient data.
+> The hosted demo runs on made-up sample data (`DEMO_MODE=true`) and blocks the demo administrator password (`ALLOW_DEMO_ADMIN=false`). Do not deploy with `DEMO_MODE=true` or with the sample accounts if the system will hold real patient data.
 
 ---
 
-## Live Production URLs
+## Live demo
 
-- **Frontend (Cloudflare Pages):** https://smartcare-hospital-tyr.pages.dev
-- **Backend API (Render Web Service):** https://smartcare-backend-fsb1.onrender.com/api/
-- **Health Check Endpoint:** https://smartcare-backend-fsb1.onrender.com/api/health/
-- **Interactive Swagger Docs:** https://smartcare-backend-fsb1.onrender.com/api/docs/
+- **Site and API (Cloudflare Pages + Workers):** https://smartcare-hospital-tyr.pages.dev
+- **Health check:** https://smartcare-hospital-tyr.pages.dev/api/health
 
 ---
 
-## Architecture Overview
+## Architecture
 
-1. **Frontend:** React + Vite + Tailwind CSS + Chart.js hosted globally on **Cloudflare Pages** (`wrangler.jsonc` / `frontend/dist`, hardened via `frontend/public/_headers`).
-2. **Backend:** Django 5.2 LTS + DRF + SimpleJWT + `drf-spectacular` + ReportLab hosted on **Render Web Services** (`render.yaml`).
+1. **Front end.** React, Vite and Tailwind, built to `frontend/dist` and served by Cloudflare Pages. Security headers are in `frontend/public/_headers`.
+2. **API.** A Hono Worker, bundled by `npm run build:worker` to `frontend/dist/_worker.js`. Pages serves it with the site, so the API lives on the same origin under `/api` and no CORS configuration is needed.
+3. **Database.** One D1 database, `smartcare-db`. Its schema and sample data are in `worker/migrations`.
 
----
-
-## 1. Backend Deployment (Render.com)
-
-Configured cleanly in [`render.yaml`](./render.yaml):
-
-- **Root Directory:** `backend`
-- **Build Command:** `./build.sh` (installs requirements, runs `collectstatic`, runs migrations, seeds synthetic non-admin demo accounts only when `DEMO_MODE=True`, and automatically disables any lingering `admin / admin123` account when `ALLOW_DEMO_ADMIN=False`)
-- **Start Command:** `gunicorn smartcare.wsgi:application --bind 0.0.0.0:$PORT`
-- **Health Check Path:** `/api/health/`
-
-### Required Render Environment Variables
-
-| Key | Recommended Value | Purpose |
-| :--- | :--- | :--- |
-| `PYTHON_VERSION` | `3.11.9` | Python runtime on Render |
-| `SECRET_KEY` | Auto-generated 50+ char random string | Cryptographic signing (startup aborts if omitted with `DEBUG=False`) |
-| `DEBUG` | `False` | Disables stack trace exposure & dev previews |
-| `ALLOWED_HOSTS` | `.onrender.com,localhost,127.0.0.1` | Host header allowlist |
-| `FRONTEND_URL` | `https://smartcare-hospital-tyr.pages.dev` | Strict CORS allowlisted origin & password reset link base |
-| `DEMO_MODE` | `True` (sandbox) / `False` (real env) | Controls whether `build.sh` runs `seed_demo_data` |
-| `ALLOW_DEMO_ADMIN` | `False` | Ensures `admin / admin123` is **never** created or active on live deployments |
-| `DATABASE_URL` | PostgreSQL connection URI (optional) | Persistent production Postgres storage (recommended beyond free-tier sandbox) |
-| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | Optional secrets | Enables real SMS/WhatsApp dispatch for `<= 3` queue proximity alerts |
-
-> **Render Free Tier Note:** Render free-tier web services sleep after 15 minutes of inactivity. The initial cold start takes ~45–60 seconds; the frontend monitors slow requests (>3.5s) and informs the user with `ColdStartBanner`.
+All three are tied together in `wrangler.jsonc`.
 
 ---
 
-## 2. Frontend Deployment (Cloudflare Pages)
+## 1. Database
 
-Configured via [`wrangler.jsonc`](./wrangler.jsonc) (`pages_build_output_dir: frontend/dist`):
+Create the database once and put the returned ID into `wrangler.jsonc`:
 
 ```bash
-cd frontend
-npm ci
-npm run lint
-npm run build
-npx wrangler pages deploy dist --project-name smartcare-hospital
+npx wrangler d1 create smartcare-db
 ```
 
-Production environment flags are checked into [`frontend/.env.production`](./frontend/.env.production):
-- `VITE_API_BASE_URL=https://smartcare-backend-fsb1.onrender.com/api`
-- `VITE_DEMO_MODE=true`
+Apply the migrations to it:
+
+```bash
+npm run db:migrate:remote
+```
+
+`0002_seed.sql` creates the sample patients and staff. Skip it for a deployment that is not a demo.
 
 ---
 
-## 3. Sandbox Accounts Reference (Live Demo)
+## 2. Secrets and variables
 
-Live demo environments expose **non-admin** roles only:
+| Name | Where | Purpose |
+| :--- | :--- | :--- |
+| `JWT_SECRET` | Secret | Signs the access and refresh tokens. Required. |
+| `DEMO_MODE` | `wrangler.jsonc` → `vars` | With `"true"`, a password-reset request returns the link in the response, because no mail is sent. |
+| `ALLOW_DEMO_ADMIN` | `wrangler.jsonc` → `vars` | With `"false"`, the password `admin123` is refused on staff and administrator accounts. |
+
+Set the secret with:
+
+```bash
+npx wrangler pages secret put JWT_SECRET --project-name smartcare-hospital
+```
+
+The database binding is the `DB` entry under `d1_databases` in `wrangler.jsonc`.
+
+---
+
+## 3. Deploy
+
+```bash
+npm install
+npm --prefix frontend install
+npm run deploy
+```
+
+`npm run deploy` builds the site and the Worker, then runs `wrangler pages deploy`.
+
+---
+
+## 4. Check the deployment
+
+1. Open `https://<project>.pages.dev/api/health`. It should answer `{"status":"ok", …, "runtime":"cloudflare-workers-d1"}`.
+2. Send a bad request, for example a sign-in with a wrong password. The answer should be a JSON object with a `detail` field.
+3. Sign in as a demo account, book a token, then open `/display` as `dr.sharma` and check that the token appears.
+
+---
+
+## 5. Administrator accounts
+
+The sample data has no administrator. To create the first one on the live database, give an existing account the role:
+
+```bash
+npx wrangler d1 execute smartcare-db --remote --command "UPDATE users SET role = 'admin', is_staff = 1 WHERE username = '<account>';"
+```
+
+After that, staff and administrator accounts can be created from `/admin/manage`. Use a strong password for any account you promote: `ALLOW_DEMO_ADMIN=false` only blocks `admin123`.
+
+---
+
+## Sandbox accounts (live demo)
+
+The live demo exposes non-administrator roles only:
 
 | Role | Username | Password |
 | :--- | :--- | :--- |
-| **Patient** | `rahul.kumar` | `Patient@Demo26` |
-| **Doctor** | `dr.sharma` | `Doctor@Demo26` |
-| **Receptionist** | `reception.desk` | `Reception@Demo26` |
-| **Blood Bank Staff** | `bloodbank.staff` | `BloodBank@Demo26` |
-
-To provision real Admin or Staff accounts in a fresh deployment without `ALLOW_DEMO_ADMIN`, run `python manage.py createsuperuser` via Render Shell and provision additional Receptionists, Doctors, or Blood Bank officers from `/admin/manage` -> **Staff Provisioning**.
+| Patient | `rahul.kumar` | `Patient@Demo26` |
+| Doctor | `dr.sharma` | `Doctor@Demo26` |
+| Reception | `reception.desk` | `Reception@Demo26` |
+| Blood bank | `bloodbank.staff` | `BloodBank@Demo26` |

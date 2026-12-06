@@ -1,29 +1,30 @@
 /**
  * src/components/common/ProtectedRoute.jsx
  * -----------------------------------------
- * Route guard component with Editorial Clinical Canvas, Universal Navbar,
- * and Guided Role-Based WorkflowBar across all pages.
+ * Route guard for signed-in pages: waits for auth, checks the role,
+ * and wraps the page in the navbar shell with an error boundary.
  */
 
-import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import React, { useMemo } from 'react';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import Navbar from './Navbar';
-import WorkflowBar from './WorkflowBar';
+import PageLoader from './PageLoader';
+import ErrorBoundary from './ErrorBoundary';
+import { titleForPath, usePageTitle } from './PageTitle';
 
 const ProtectedRoute = ({ allowedRoles = [], hideNavbar = false }) => {
   const { user, isAuthenticated, loading, getDashboardPath } = useAuth();
+  const location = useLocation();
+  const title = useMemo(() => titleForPath(location.pathname), [location.pathname]);
+  usePageTitle(title);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-white">
-        <div className="animate-spin rounded-full h-9 w-9 border-b-2 border-cobalt"></div>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Checking your session" />;
 
   if (!isAuthenticated || !user) {
-    return <Navigate to="/login" replace />;
+    // Remember where the visitor was heading so sign-in can bring them back.
+    const next = encodeURIComponent(`${location.pathname}${location.search}`);
+    return <Navigate to={`/login?next=${next}`} replace />;
   }
 
   if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
@@ -31,15 +32,12 @@ const ProtectedRoute = ({ allowedRoles = [], hideNavbar = false }) => {
   }
 
   return (
-    <div className="min-h-screen bg-white flex flex-col">
-      {!hideNavbar && (
-        <>
-          <Navbar />
-          <WorkflowBar />
-        </>
-      )}
-      <main className="flex-1">
-        <Outlet />
+    <div className="flex min-h-screen flex-col">
+      {!hideNavbar && <Navbar />}
+      <main className="flex flex-1 flex-col">
+        <ErrorBoundary>
+          <Outlet />
+        </ErrorBoundary>
       </main>
     </div>
   );

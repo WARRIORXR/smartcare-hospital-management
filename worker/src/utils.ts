@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
 export interface AuthUser {
   id: number;
@@ -30,6 +31,14 @@ export type AppEnv = {
 };
 
 export const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/**
+ * The one shape of an error response: { detail, field? }. `field` names the
+ * input the error is about, when it is about a single input.
+ */
+export function fail(c: Context<AppEnv>, status: ContentfulStatusCode, detail: string, field?: string) {
+  return c.json(field ? { detail, field } : { detail }, status);
+}
 
 export function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');

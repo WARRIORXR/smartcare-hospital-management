@@ -38,6 +38,7 @@ import {
   serializeUserSummary,
   todayIstDate,
   unixNow,
+  fail,
 } from '../utils';
 
 export async function computeAnalyticsData(db: D1Database): Promise<AnalyticsReportPayload> {
@@ -360,7 +361,7 @@ accountsRoutes.post('/logout', requireAuth, async (c) => {
     }
     await blacklistToken(c.env.DB, claims.jti, claims.exp);
   }
-  return c.json({ message: 'Logged out cleanly.' });
+  return c.json({ message: 'Signed out.' });
 });
 
 accountsRoutes.post('/register', async (c) => {
@@ -372,11 +373,11 @@ accountsRoutes.post('/register', async (c) => {
   const requestedRole = String(body.role || 'patient').trim();
 
   if (requestedRole && requestedRole !== 'patient') {
-    return c.json({ role: 'Public registration is restricted to patients only. Staff accounts must be created by an administrator.' }, 400);
+    return fail(c, 400, 'Public registration is restricted to patients only. Staff accounts must be created by an administrator.', 'role');
   }
-  if (!username) return c.json({ username: 'Username is required.' }, 400);
-  if (!email || !email.includes('@')) return c.json({ email: 'A valid email is required.' }, 400);
-  if (password !== passwordConfirm) return c.json({ password: 'Passwords do not match.' }, 400);
+  if (!username) return fail(c, 400, 'Username is required.', 'username');
+  if (!email || !email.includes('@')) return fail(c, 400, 'A valid email is required.', 'email');
+  if (password !== passwordConfirm) return fail(c, 400, 'Passwords do not match.', 'password');
 
   const firstName = String(body.first_name || '').trim();
   const lastName = String(body.last_name || '').trim();
@@ -384,9 +385,9 @@ accountsRoutes.post('/register', async (c) => {
   if (pwErrors.length > 0) return c.json({ password: pwErrors }, 400);
 
   const dupUsername = await c.env.DB.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').bind(username).first();
-  if (dupUsername) return c.json({ username: 'A user with that username already exists.' }, 400);
+  if (dupUsername) return fail(c, 400, 'A user with that username already exists.', 'username');
   const dupEmail = await c.env.DB.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').bind(email).first();
-  if (dupEmail) return c.json({ email: 'A user with this email already exists.' }, 400);
+  if (dupEmail) return fail(c, 400, 'A user with this email already exists.', 'email');
 
   const pwHash = await hashPassword(password);
   const phone = String(body.phone || '').trim();
@@ -429,7 +430,7 @@ accountsRoutes.post('/register', async (c) => {
 
   return c.json(
     {
-      message: 'Patient registered successfully!',
+      message: 'Account created.',
       access,
       refresh,
       user: serializeUserSummary(user),
@@ -441,7 +442,7 @@ accountsRoutes.post('/register', async (c) => {
 accountsRoutes.post('/password-reset', async (c) => {
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const email = String(body.email || '').trim();
-  if (!email) return c.json({ email: ['This field is required.'] }, 400);
+  if (!email) return fail(c, 400, 'This field is required.', 'email');
 
   const userRow = await c.env.DB
     .prepare('SELECT id, username, role FROM users WHERE LOWER(email) = LOWER(?) AND is_active = 1')
@@ -490,7 +491,7 @@ accountsRoutes.post('/password-reset/confirm', async (c) => {
     return c.json({ detail: 'uid, token, and new_password are required.' }, 400);
   }
   if (newPassword !== confirmPassword) {
-    return c.json({ new_password: 'Passwords do not match.' }, 400);
+    return fail(c, 400, 'Passwords do not match.', 'new_password');
   }
   const pwErrors = validatePasswordComplexity(newPassword);
   if (pwErrors.length > 0) return c.json({ new_password: pwErrors }, 400);
@@ -526,7 +527,7 @@ accountsRoutes.post('/password-reset/confirm', async (c) => {
     details: 'Password reset completed successfully.',
   });
 
-  return c.json({ message: 'Password has been reset successfully. Please sign in.' });
+  return c.json({ message: 'Password changed. Sign in with the new one.' });
 });
 
 accountsRoutes.get('/profile', requireAuth, async (c) => {
@@ -764,7 +765,7 @@ accountsRoutes.get('/admin/analytics/export/:export_format', requireAuth, async 
       },
     });
   }
-  return c.json({ error: "Unsupported format. Use 'csv' or 'pdf'." }, 400);
+  return fail(c, 400, "Unsupported format. Use 'csv' or 'pdf'.");
 });
 
 accountsRoutes.get('/patients', requireAuth, async (c) => {
@@ -960,10 +961,10 @@ accountsRoutes.post('/departments', requireAuth, async (c) => {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const name = String(body.name || '').trim();
-  if (!name) return c.json({ name: ['Department name is required.'] }, 400);
+  if (!name) return fail(c, 400, 'Department name is required.', 'name');
 
   const dup = await c.env.DB.prepare('SELECT id FROM departments WHERE name = ?').bind(name).first();
-  if (dup) return c.json({ name: ['Department with this name already exists.'] }, 400);
+  if (dup) return fail(c, 400, 'Department with this name already exists.', 'name');
 
   const res = await c.env.DB
     .prepare('INSERT INTO departments (name, description, is_active) VALUES (?, ?, ?)')
@@ -1038,7 +1039,7 @@ accountsRoutes.patch('/doctors/toggle-availability', requireAuth, async (c) => {
   return c.json({
     doctor_id: docId,
     is_available: nextVal,
-    message: `Availability set to ${nextVal ? 'On Duty' : 'Off Duty'}.`,
+    message: `You are ${nextVal ? 'on' : 'off'} duty.`,
   });
 });
 
@@ -1054,14 +1055,14 @@ accountsRoutes.post('/doctors', requireAuth, async (c) => {
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const username = String(body.username || '').trim();
   const password = String(body.password || '');
-  if (!username) return c.json({ username: 'Username is required to create a doctor.' }, 400);
-  if (!password) return c.json({ password: 'A strong password is required to create a doctor.' }, 400);
+  if (!username) return fail(c, 400, 'Username is required to create a doctor.', 'username');
+  if (!password) return fail(c, 400, 'A strong password is required to create a doctor.', 'password');
 
   const pwErrors = validatePasswordComplexity(password, { username });
   if (pwErrors.length > 0) return c.json({ password: pwErrors }, 400);
 
   const dup = await c.env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
-  if (dup) return c.json({ username: 'This username already exists.' }, 400);
+  if (dup) return fail(c, 400, 'This username already exists.', 'username');
 
   const pwHash = await hashPassword(password);
   const uRes = await c.env.DB
@@ -1222,7 +1223,7 @@ accountsRoutes.post('/leaves', requireAuth, async (c) => {
     docId = user.doctor_profile_id;
   } else if (isAdminUser(user)) {
     docId = parseIntId(body.doctor as string);
-    if (!docId) return c.json({ doctor: 'Admin must specify a doctor ID.' }, 400);
+    if (!docId) return fail(c, 400, 'Admin must specify a doctor ID.', 'doctor');
   } else {
     return c.json({ detail: 'Only doctors or administrators can schedule leave.' }, 403);
   }
@@ -1230,7 +1231,7 @@ accountsRoutes.post('/leaves', requireAuth, async (c) => {
   const startDate = String(body.start_date || '').trim();
   const endDate = String(body.end_date || '').trim();
   if (!startDate || !endDate) return c.json({ detail: 'start_date and end_date are required.' }, 400);
-  if (endDate < startDate) return c.json({ end_date: 'End date cannot be earlier than start date.' }, 400);
+  if (endDate < startDate) return fail(c, 400, 'End date cannot be earlier than start date.', 'end_date');
 
   const res = await c.env.DB
     .prepare('INSERT INTO doctor_leaves (doctor_id, start_date, end_date, reason, is_approved) VALUES (?, ?, ?, ?, 1)')
@@ -1333,12 +1334,12 @@ accountsRoutes.post('/feedback', requireAuth, async (c) => {
   const rating = Number(body.rating ?? 5);
   const comment = String(body.comment || '');
 
-  if (!docId) return c.json({ doctor: ['This field is required.'] }, 400);
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return c.json({ rating: ['Rating must be between 1 and 5.'] }, 400);
+  if (!docId) return fail(c, 400, 'This field is required.', 'doctor');
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return fail(c, 400, 'Rating must be between 1 and 5.', 'rating');
 
   if (tokenId) {
     const tok = await c.env.DB.prepare('SELECT id, patient_id, doctor_id, status FROM opd_tokens WHERE id = ?').bind(tokenId).first<Record<string, unknown>>();
-    if (!tok) return c.json({ token: ['Token not found.'] }, 400);
+    if (!tok) return fail(c, 400, 'Token not found.', 'token');
     if (Number(tok.patient_id) !== user.patient_profile_id) {
       return c.json({ detail: 'You can only rate consultations linked to your own OPD token.' }, 403);
     }

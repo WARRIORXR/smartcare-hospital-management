@@ -19,6 +19,7 @@ import {
   parseIntId,
   recordAuditLog,
   todayIstDate,
+  fail,
 } from '../utils';
 
 function canManageBloodBank(user: AuthUser): boolean {
@@ -61,10 +62,10 @@ bloodBankRoutes.post('/stock/update', requireAuth, async (c) => {
   const notes = String(body.notes || '');
   const donorName = String(body.donor_name || '');
 
-  if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return c.json({ blood_group: ['Invalid blood group.'] }, 400);
-  if (!Number.isInteger(units) || units < 0) return c.json({ units: ['Units must be a non-negative integer.'] }, 400);
-  if (!['set', 'add', 'deduct'].includes(action)) return c.json({ action: ['Invalid action.'] }, 400);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) return c.json({ expiry_date: ['Valid expiry_date (YYYY-MM-DD) is required.'] }, 400);
+  if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return fail(c, 400, 'Invalid blood group.', 'blood_group');
+  if (!Number.isInteger(units) || units < 0) return fail(c, 400, 'Units must be a non-negative integer.', 'units');
+  if (!['set', 'add', 'deduct'].includes(action)) return fail(c, 400, 'Invalid action.', 'action');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) return fail(c, 400, 'Valid expiry_date (YYYY-MM-DD) is required.', 'expiry_date');
 
   let stock = await c.env.DB.prepare('SELECT * FROM blood_stock WHERE blood_group = ?').bind(bloodGroup).first<Record<string, unknown>>();
   if (!stock) {
@@ -81,7 +82,7 @@ bloodBankRoutes.post('/stock/update', requireAuth, async (c) => {
   else if (action === 'add') nextUnits = prevUnits + units;
   else {
     if (prevUnits < units) {
-      return c.json({ error: `Cannot deduct ${units} units. Only ${prevUnits} units of ${bloodGroup} are available in stock.` }, 400);
+      return fail(c, 400, `Cannot deduct ${units} units. Only ${prevUnits} units of ${bloodGroup} are available in stock.`);
     }
     nextUnits = prevUnits - units;
   }
@@ -108,7 +109,7 @@ bloodBankRoutes.post('/stock/update', requireAuth, async (c) => {
   const updatedRow = await c.env.DB.prepare('SELECT * FROM blood_stock WHERE blood_group = ?').bind(bloodGroup).first<Record<string, unknown>>();
   const serialized = serializeBloodStockRow(updatedRow!);
   return c.json({
-    message: `Successfully updated ${bloodGroup} stock: ${prevUnits} -> ${nextUnits} units (Expiry: ${expiryDate}).`,
+    message: `${bloodGroup} stock updated from ${prevUnits} to ${nextUnits} units.`,
     stock: serialized,
     is_critical: nextUnits < 3,
   });
@@ -157,7 +158,7 @@ bloodBankRoutes.post('/batches', requireAuth, async (c) => {
   const units = Number(body.units ?? 1);
   const batchNumber = String(body.batch_number || `BB-${Date.now()}`).trim();
   const expiryDate = String(body.expiry_date || addDaysDateStr(todayIstDate(), 35)).trim();
-  if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return c.json({ blood_group: ['Invalid blood group.'] }, 400);
+  if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return fail(c, 400, 'Invalid blood group.', 'blood_group');
 
   const res = await c.env.DB
     .prepare(
@@ -205,7 +206,7 @@ bloodBankRoutes.get('/donors/matching', requireAuth, async (c) => {
   if (!canViewDonors(c.get('user')!)) return c.json({ detail: 'Not authorized to view donor registry.' }, 403);
   const bloodGroup = (c.req.query('blood_group') || '').trim().toUpperCase();
   const city = (c.req.query('city') || '').trim();
-  if (!bloodGroup) return c.json({ error: 'blood_group parameter is required (e.g. ?blood_group=O-)' }, 400);
+  if (!bloodGroup) return fail(c, 400, 'blood_group parameter is required (e.g. ?blood_group=O-)');
 
   const compatible = COMPATIBLE_DONORS[bloodGroup] ?? [bloodGroup];
   const placeholders = compatible.map(() => '?').join(', ');
@@ -335,7 +336,7 @@ bloodBankRoutes.post('/requests', requireAuth, async (c) => {
   const purpose = String(body.purpose || 'other');
   let patientName = String(body.patient_name || '').trim();
 
-  if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return c.json({ blood_group: ['Invalid blood group.'] }, 400);
+  if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return fail(c, 400, 'Invalid blood group.', 'blood_group');
 
   let patientId: number | null = parseIntId((body.patient_id ?? body.patient) as string);
   const staffCaller = isAnyStaffUser(user);
@@ -414,7 +415,7 @@ bloodBankRoutes.post('/requests', requireAuth, async (c) => {
   const [createdReq] = await fetchBloodRequestsDetailed(c.env.DB, 'WHERE br.id = ?', [reqId]);
   return c.json(
     {
-      message: `Blood request #${reqId} for ${unitsReq} unit(s) of ${bloodGroup} submitted with ${priority.toUpperCase()} priority.`,
+      message: `Blood request #${reqId} sent for ${unitsReq} ${unitsReq === 1 ? 'unit' : 'units'} of ${bloodGroup}.`,
       request: createdReq,
       stock_status: {
         blood_group: bloodGroup,
@@ -444,10 +445,10 @@ bloodBankRoutes.patch('/requests/:pk/status', requireAuth, async (c) => {
   const rejectionReason = String(body.rejection_reason || '');
   const valid = ['approved', 'rejected', 'fulfilled', 'cancelled'];
   if (!valid.includes(newStatus)) {
-    return c.json({ error: `Invalid status '${newStatus}'. Allowed: ${valid.join(', ')}` }, 400);
+    return fail(c, 400, `Invalid status '${newStatus}'. Allowed: ${valid.join(', ')}`);
   }
   if (['fulfilled', 'rejected', 'cancelled'].includes(String(br.status))) {
-    return c.json({ error: `Request #${id} is already ${String(br.status)} and cannot be modified.` }, 400);
+    return fail(c, 400, `Request #${id} is already ${String(br.status)} and cannot be modified.`);
   }
 
   const reqUnits = Number(br.units_required || 1);
@@ -459,7 +460,7 @@ bloodBankRoutes.patch('/requests/:pk/status', requireAuth, async (c) => {
     const stock = await c.env.DB.prepare('SELECT units_available FROM blood_stock WHERE blood_group = ?').bind(bg).first<Record<string, unknown>>();
     const avail = Number(stock?.units_available || 0);
     if (!stock || avail < reqUnits) {
-      return c.json({ error: `Insufficient ${bg} blood units in stock to fulfill this request.` }, 400);
+      return fail(c, 400, `Insufficient ${bg} blood units in stock to fulfill this request.`);
     }
     await c.env.DB.prepare('UPDATE blood_stock SET units_available = units_available - ?, last_updated = ? WHERE blood_group = ?').bind(reqUnits, ts, bg).run();
     provided = reqUnits;
@@ -483,7 +484,7 @@ bloodBankRoutes.patch('/requests/:pk/status', requireAuth, async (c) => {
 
   const [updated] = await fetchBloodRequestsDetailed(c.env.DB, 'WHERE br.id = ?', [id]);
   return c.json({
-    message: `Blood Request #${id} status updated to ${newStatus.toUpperCase()}.`,
+    message: `Blood request #${id} marked ${newStatus}.`,
     request: updated,
   });
 });

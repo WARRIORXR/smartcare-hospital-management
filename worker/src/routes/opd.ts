@@ -14,6 +14,7 @@ import {
   parseIntId,
   recordAuditLog,
   todayIstDate,
+  fail,
 } from '../utils';
 
 const PRIORITY_SQL = "CASE priority WHEN 'emergency' THEN 1 WHEN 'senior_citizen' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END";
@@ -214,7 +215,7 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
 
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const doctorId = parseIntId(body.doctor as string);
-  if (!doctorId) return c.json({ doctor: ['Please select a valid doctor.'] }, 400);
+  if (!doctorId) return fail(c, 400, 'Please select a valid doctor.', 'doctor');
 
   const doc = await c.env.DB
     .prepare(
@@ -226,40 +227,40 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
     )
     .bind(doctorId)
     .first<Record<string, unknown>>();
-  if (!doc) return c.json({ doctor: ['Doctor not found.'] }, 400);
+  if (!doc) return fail(c, 400, 'Doctor not found.', 'doctor');
 
   const today = todayIstDate();
   const appointmentDate = body.appointment_date ? String(body.appointment_date).trim() : today;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)) {
-    return c.json({ appointment_date: ['Invalid date format.'] }, 400);
+    return fail(c, 400, 'Invalid date format.', 'appointment_date');
   }
   const dayDiff = daysBetweenYmd(appointmentDate, today);
-  if (dayDiff < 0) return c.json({ appointment_date: 'Cannot book appointments in the past.' }, 400);
-  if (dayDiff > 30) return c.json({ appointment_date: 'Advance bookings can be made up to 30 days ahead.' }, 400);
+  if (dayDiff < 0) return fail(c, 400, 'Cannot book appointments in the past.', 'appointment_date');
+  if (dayDiff > 30) return fail(c, 400, 'Advance bookings can be made up to 30 days ahead.', 'appointment_date');
 
   const leave = await c.env.DB
     .prepare('SELECT id FROM doctor_leaves WHERE doctor_id = ? AND is_approved = 1 AND start_date <= ? AND end_date >= ? LIMIT 1')
     .bind(doctorId, appointmentDate, appointmentDate)
     .first();
   if (leave) {
-    return c.json({ appointment_date: `Dr. ${String(doc.last_name || '')} is on scheduled leave on ${appointmentDate}.` }, 400);
+    return fail(c, 400, `Dr. ${String(doc.last_name || '')} is on scheduled leave on ${appointmentDate}.`, 'appointment_date');
   }
 
   if (appointmentDate === today && !doc.is_available) {
-    return c.json({ doctor: `Dr. ${String(doc.last_name || '')} is currently off duty.` }, 400);
+    return fail(c, 400, `Dr. ${String(doc.last_name || '')} is currently off duty.`, 'doctor');
   }
 
   let patientId = parseIntId(body.patient as string);
   if (user.role === 'patient') {
-    if (!user.patient_profile_id) return c.json({ patient: 'Patient profile not found.' }, 400);
+    if (!user.patient_profile_id) return fail(c, 400, 'Patient profile not found.', 'patient');
     if (patientId && patientId !== user.patient_profile_id) {
-      return c.json({ patient: 'You may only book tokens for your own patient profile.' }, 400);
+      return fail(c, 400, 'You may only book tokens for your own patient profile.', 'patient');
     }
     patientId = user.patient_profile_id;
   } else if (!patientId && user.patient_profile_id) {
     patientId = user.patient_profile_id;
   }
-  if (!patientId) return c.json({ patient: 'Patient profile is required.' }, 400);
+  if (!patientId) return fail(c, 400, 'Patient profile is required.', 'patient');
 
   const dupToken = await c.env.DB
     .prepare(
@@ -270,13 +271,10 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
     .bind(patientId, doctorId, appointmentDate)
     .first<Record<string, unknown>>();
   if (dupToken) {
-    return c.json(
-      {
-        non_field_errors: [
-          `An active appointment (${String(dupToken.token_code)}) already exists with Dr. ${String(doc.last_name || '')} on ${appointmentDate}.`,
-        ],
-      },
-      400
+    return fail(
+      c,
+      400,
+      `An active appointment (${String(dupToken.token_code)}) already exists with Dr. ${String(doc.last_name || '')} on ${appointmentDate}.`
     );
   }
 
@@ -287,7 +285,7 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
       .bind(doctorId, appointmentDate, timeSlot)
       .first<Record<string, unknown>>();
     if (Number(slotCountRow?.cnt || 0) >= 4) {
-      return c.json({ time_slot: `Time slot ${timeSlot} is fully booked.` }, 400);
+      return fail(c, 400, `Time slot ${timeSlot} is fully booked.`, 'time_slot');
     }
   }
 
@@ -547,7 +545,7 @@ opdRoutes.post('/doctor/call-next', requireAuth, async (c) => {
 
   const [called] = await fetchTokensDetailed(c.env.DB, 'WHERE t.id = ?', [nextId]);
   return c.json({
-    message: `Token ${String(nextToken.token_code)} has been called into ${user.room_number || 'the clinic'}!`,
+    message: `Token ${String(nextToken.token_code)} called to ${user.room_number || 'the clinic'}.`,
     called_token: called,
     current_token_number: nextNum,
     notifications_triggered: Math.ceil(sentAlerts / 3),

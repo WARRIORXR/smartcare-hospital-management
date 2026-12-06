@@ -1,25 +1,34 @@
 /**
  * src/pages/patient/BookSlotCheckoutPage.jsx
  * ------------------------------------------
- * Dedicated 2-Column OPD Slot Reservation & Priority Checkout Page.
- * Replaces cramped modal booking with a full-page workflow matching Paper Artboard 18:
- *  - Left: Specialist Selector, Priority Tiers, 7-day & 30-day Leave-Guarded Date Picker,
- *    Live Time Slot availability pills, and Chief Complaint notes
- *  - Right: Sticky Booking Summary, SMS Turn Alert preview & QR Pass Confirmation state
+ * Book an OPD visit: choose a doctor, a priority, a day within the next 30
+ * and a time slot, or join the walk-in queue for a day. Days a doctor is on
+ * leave and slots that are full cannot be chosen. The booked pass is then
+ * shown as a printed token.
  */
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router-dom';
-import { QRCodeSVG } from 'qrcode.react';
+import { Check } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import hospitalService from '../../services/hospitalService';
 import opdService from '../../services/opdService';
+import { apiErrorMessage } from '../../services/api';
+import PageLoader from '../../components/common/PageLoader';
+import TokenTicket from '../../components/common/TokenTicket';
+import { formatClock, formatDate, formatWeekday, humanize } from '../../utils/format';
 
 const PRIORITY_OPTIONS = [
-  { id: 'normal', label: 'Normal OPD', desc: 'Standard live queue position', activeCls: 'bg-cobalt-tint border-cobalt text-cobalt' },
-  { id: 'senior_citizen', label: 'Senior / Priority', desc: 'Age 60+ or mobility assist', activeCls: 'bg-amber-50 border-clinical-warning text-clinical-warning' },
-  { id: 'emergency', label: 'Emergency Triage', desc: 'Immediate escalation priority', activeCls: 'bg-rose-50 border-clinical-danger text-clinical-danger' },
+  { id: 'normal', label: 'Normal', desc: 'Join the queue in turn' },
+  { id: 'senior_citizen', label: 'Senior citizen', desc: 'Age 60 and above' },
+  { id: 'emergency', label: 'Emergency', desc: 'Seen first' },
 ];
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Local calendar date as YYYY-MM-DD
+const isoDate = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const getNextSevenDays = () => {
   const days = [];
@@ -28,14 +37,28 @@ const getNextSevenDays = () => {
     const d = new Date(base);
     d.setDate(base.getDate() + i);
     days.push({
-      iso: d.toISOString().split('T')[0],
-      dow: d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase(),
-      dayNum: d.toLocaleDateString('en-US', { day: '2-digit' }),
-      tag: i === 0 ? 'Today' : d.toLocaleDateString('en-US', { month: 'short' }),
+      iso: isoDate(d),
+      dow: formatWeekday(d),
+      dayNum: String(d.getDate()).padStart(2, '0'),
+      tag: i === 0 ? 'Today' : MONTHS[d.getMonth()],
     });
   }
   return days;
 };
+
+// Room numbers arrive as "Room 101" or "101"; show either as "Room 101".
+const roomLabel = (value) => {
+  if (!value) return null;
+  const text = String(value);
+  return /^room\s/i.test(text) ? text : `Room ${text}`;
+};
+
+const samePayloadAsPasses = (token) =>
+  token.qr_data ||
+  `SMARTCARE|TOKEN:${token.token_code}|PATIENT:${token.patient_code || 'PAT'}|ROOM:${token.room_number || 'OPD'}|DATE:${token.appointment_date || ''}`;
+
+const OPTION =
+  'cursor-pointer rounded-lg p-3 text-left transition-colors shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]';
 
 const BookSlotCheckoutPage = () => {
   const { doctorId } = useParams();
@@ -48,11 +71,7 @@ const BookSlotCheckoutPage = () => {
     const now = new Date();
     const maxObj = new Date(now);
     maxObj.setDate(maxObj.getDate() + 30);
-    return {
-      todayStr: now.toISOString().split('T')[0],
-      maxDateStr: maxObj.toISOString().split('T')[0],
-      sevenDays: getNextSevenDays(),
-    };
+    return { todayStr: isoDate(now), maxDateStr: isoDate(maxObj), sevenDays: getNextSevenDays() };
   });
 
   const [doctors, setDoctors] = useState([]);
@@ -85,7 +104,7 @@ const BookSlotCheckoutPage = () => {
         }
       })
       .catch(() => {
-        if (active) setError('Could not load hospital specialists.');
+        if (active) setError('Could not load the doctors. Try again.');
       })
       .finally(() => {
         if (active) setPageLoading(false);
@@ -111,11 +130,13 @@ const BookSlotCheckoutPage = () => {
     return () => { active = false; };
   }, [isPatient, selectedDoctorId, appointmentDate]);
 
-  if (authLoading) return <div className="p-8 text-center text-muted text-sm">Checking authorization...</div>;
+  if (authLoading) return <PageLoader />;
   if (!isPatient) return <Navigate to="/dashboard" replace />;
 
   const selectedDoctor = doctors.find((d) => String(d.id) === String(selectedDoctorId));
-  const estWaitMins = (selectedDoctor?.waiting_patients_count || 0) * (selectedDoctor?.avg_consult_minutes || 15);
+  const doctorIsOnLeaveOn = (iso) =>
+    (selectedDoctor?.upcoming_leaves || []).some((lv) => iso >= lv.start_date && iso <= lv.end_date);
+  const priorityLabel = PRIORITY_OPTIONS.find((p) => p.id === priority)?.label || humanize(priority);
 
   const handleConfirmBooking = async (e) => {
     e.preventDefault();
@@ -123,7 +144,7 @@ const BookSlotCheckoutPage = () => {
     setError('');
 
     if (!selectedDoctorId) {
-      setError('Please select a consulting specialist.');
+      setError('Choose a doctor first.');
       return;
     }
 
@@ -139,13 +160,7 @@ const BookSlotCheckoutPage = () => {
       });
       setConfirmedToken(token);
     } catch (err) {
-      const data = err.response?.data;
-      if (data?.non_field_errors?.[0]) setError(data.non_field_errors[0]);
-      else if (data?.appointment_date) setError(Array.isArray(data.appointment_date) ? data.appointment_date[0] : data.appointment_date);
-      else if (data?.time_slot) setError(Array.isArray(data.time_slot) ? data.time_slot[0] : data.time_slot);
-      else if (data?.doctor) setError(Array.isArray(data.doctor) ? data.doctor[0] : data.doctor);
-      else if (typeof data === 'string') setError(data);
-      else setError(data?.detail || 'Failed to book OPD slot. Please verify inputs.');
+      setError(apiErrorMessage(err, 'Could not book the slot. Check the details and try again.'));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -153,60 +168,44 @@ const BookSlotCheckoutPage = () => {
   };
 
   if (confirmedToken) {
-    return (
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="max-w-2xl mx-auto editorial-card p-6 sm:p-8 space-y-6 border-emerald-200">
-          <div className="flex items-start justify-between gap-4 pb-5 border-b border-hairline">
-            <div>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-50 text-clinical-success font-mono text-[11px] font-bold border border-emerald-200">
-                CONFIRMED • QR PASS ISSUED
-              </span>
-              <h1 className="font-display text-2xl font-bold text-ink mt-2">
-                {confirmedToken.is_advance_booking ? 'Advance Slot Reserved' : 'Live OPD Token Generated'}
-              </h1>
-              <p className="text-xs text-muted mt-1">
-                SMS proximity reminder triggers automatically when you are 3 positions away.
-              </p>
-            </div>
-            <div className="p-2.5 rounded-xl bg-white border border-hairline shrink-0">
-              <QRCodeSVG value={`SMARTCARE-TOKEN:${confirmedToken.token_code}`} size={72} level="M" />
-            </div>
-          </div>
+    const when = [
+      formatDate(confirmedToken.appointment_date),
+      confirmedToken.time_slot ? formatClock(confirmedToken.time_slot) : 'Any time',
+    ].join(', ');
 
-          <div className="p-6 rounded-xl bg-cobalt-tint/50 border border-cobalt/20 text-center space-y-2">
-            <p className="font-mono text-[11px] font-bold text-cobalt uppercase tracking-wider">Assigned OPD Token</p>
-            <p className="font-mono text-4xl font-bold text-ink tracking-tight">{confirmedToken.token_code}</p>
-            <p className="text-xs font-semibold text-muted">
-              {confirmedToken.appointment_date} {confirmedToken.time_slot ? `• ${confirmedToken.time_slot}` : '• Live Walk-In Queue'}
+    return (
+      <div className="page py-8">
+        <div className="mx-auto max-w-[520px] space-y-6">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">
+              {confirmedToken.is_advance_booking ? 'Slot booked' : 'Token issued'}
+            </h1>
+            <p className="mt-1 text-sm text-muted">
+              Show this pass at the desk. Its queue position updates as patients are called.
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <div className="editorial-surface p-3">
-              <span className="block font-mono text-[10px] text-muted uppercase">Doctor</span>
-              <span className="font-bold text-ink mt-0.5 block truncate">{confirmedToken.doctor_name}</span>
-            </div>
-            <div className="editorial-surface p-3">
-              <span className="block font-mono text-[10px] text-muted uppercase">Clinic Room</span>
-              <span className="font-mono font-bold text-cobalt mt-0.5 block">{confirmedToken.room_number || 'OPD-101'}</span>
-            </div>
-            <div className="editorial-surface p-3">
-              <span className="block font-mono text-[10px] text-muted uppercase">Queue Position</span>
-              <span className="font-mono font-bold text-ink mt-0.5 block">#{confirmedToken.queue_position ?? 1}</span>
-            </div>
-            <div className="editorial-surface p-3">
-              <span className="block font-mono text-[10px] text-muted uppercase">Est. Wait</span>
-              <span className="font-mono font-bold text-clinical-success mt-0.5 block">~{confirmedToken.estimated_wait_minutes ?? 10}m</span>
-            </div>
-          </div>
+          <TokenTicket
+            tokenCode={confirmedToken.token_code}
+            doctorName={confirmedToken.doctor_name}
+            department={confirmedToken.department_name || selectedDoctor?.department_name}
+            roomNumber={roomLabel(confirmedToken.room_number)}
+            qrValue={samePayloadAsPasses(confirmedToken)}
+            facts={[
+              { label: 'When', value: when },
+              { label: 'Position', value: confirmedToken.queue_position ? `#${confirmedToken.queue_position}` : 'Set at the desk' },
+              {
+                label: 'Est. wait',
+                value: confirmedToken.estimated_wait_minutes !== null && confirmedToken.estimated_wait_minutes !== undefined
+                  ? `~${confirmedToken.estimated_wait_minutes} min`
+                  : '—',
+              },
+            ]}
+          />
 
-          <div className="flex flex-wrap gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => navigate('/patient/tokens')}
-              className="flex-1 editorial-btn-primary py-3 text-sm"
-            >
-              Open Digital QR Passes →
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button type="button" onClick={() => navigate('/patient/tokens')} className="btn btn-primary">
+              My passes
             </button>
             <button
               type="button"
@@ -214,9 +213,9 @@ const BookSlotCheckoutPage = () => {
                 setConfirmedToken(null);
                 setSymptoms('');
               }}
-              className="editorial-btn-secondary py-3 text-sm"
+              className="btn btn-secondary"
             >
-              Book Another Slot
+              Book another
             </button>
           </div>
         </div>
@@ -224,297 +223,260 @@ const BookSlotCheckoutPage = () => {
     );
   }
 
+  const summary = [
+    ['Patient', user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user?.username],
+    ['Doctor', selectedDoctor?.doctor_name || 'Not chosen yet'],
+    ['Room', roomLabel(selectedDoctor?.room_number) || 'Not assigned'],
+    ['When', `${formatDate(appointmentDate)}${timeSlot ? `, ${formatClock(timeSlot)}` : appointmentDate === todayStr ? ', any time today' : ''}`],
+    ['Priority', priorityLabel],
+  ];
+
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-hairline">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="editorial-eyebrow">Step 2 · Slot Reservation &amp; Priority Checkout</span>
-            <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-clinical-warning font-mono text-[10px] font-semibold">
-              Leave Guard Active
-            </span>
-          </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-            Reserve OPD Consultation Slot
-          </h1>
-          <p className="text-xs sm:text-sm text-muted">
-            Choose consultation priority, verified date &amp; open time slot—no cramped dialog boxes.
-          </p>
+    <div className="page space-y-6 py-8">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Book a slot</h1>
+          <p className="page-desc">Choose a doctor, a day within the next 30 days, and a time.</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button type="button" onClick={() => navigate('/patient/book-token')} className="editorial-btn-secondary">
-            ← Compare Queues
+        <div className="page-actions">
+          <button type="button" onClick={() => navigate('/patient/book-token')} className="btn btn-secondary">
+            Today's queues
           </button>
-          <button type="button" onClick={() => navigate('/patient/doctors')} className="editorial-btn-secondary">
-            Doctor Directory
+          <button type="button" onClick={() => navigate('/patient/doctors')} className="btn btn-secondary">
+            Doctors
           </button>
         </div>
       </div>
 
-      {error && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 border-l-4 border-l-clinical-danger text-xs font-semibold text-clinical-danger">
-          {error}
-        </div>
-      )}
-
       {pageLoading ? (
-        <div className="py-20 flex justify-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cobalt" />
-        </div>
+        <PageLoader label="Finding the available slots" />
       ) : (
-        <form onSubmit={handleConfirmBooking} className="grid grid-cols-1 lg:grid-cols-[1fr_390px] gap-6 items-start">
-          {/* Left Configuration Column */}
-          <div className="space-y-5">
-            {/* Card 1: Doctor & Priority */}
-            <div className="editorial-card p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-cobalt-tint text-cobalt font-display font-bold text-sm flex items-center justify-center shrink-0">
-                    {(selectedDoctor?.doctor_name || 'DR').replace(/^Dr\.\s*/i, '').slice(0, 2).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="font-display text-base font-bold text-ink truncate">
-                      {selectedDoctor ? `${selectedDoctor.doctor_name} • ${selectedDoctor.department_name || 'OPD'}` : 'Select Consulting Doctor'}
-                    </h2>
-                    <p className="text-xs text-muted">
-                      {selectedDoctor
-                        ? `${selectedDoctor.room_number || 'Room 101'} • Avg ${selectedDoctor.avg_consult_minutes || 15}m • Fee ₹${selectedDoctor.consultation_fee}`
-                        : 'Pick a specialist below to load live slots'}
-                    </p>
-                  </div>
-                </div>
+        <form onSubmit={handleConfirmBooking} className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="space-y-6">
+            {/* Doctor and priority */}
+            <section className="card space-y-5 p-5">
+              <h2 className="text-sm font-semibold text-ink">Doctor</h2>
 
-                <div className="sm:w-80 shrink-0">
-                  <select
-                    aria-label="Select consulting doctor"
-                    value={selectedDoctorId}
-                    onChange={(e) => {
-                      setSelectedDoctorId(e.target.value);
-                      setTimeSlot('');
-                      setError('');
-                    }}
-                    className="editorial-input text-xs font-semibold"
-                  >
-                    <option value="">Select Specialist</option>
-                    {doctors.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.doctor_name} ({d.waiting_patients_count || 0} waiting)
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label htmlFor="slot-doctor" className="label">
+                  Doctor
+                </label>
+                <select
+                  id="slot-doctor"
+                  value={selectedDoctorId}
+                  onChange={(e) => {
+                    setSelectedDoctorId(e.target.value);
+                    setTimeSlot('');
+                    setError('');
+                  }}
+                  className="input"
+                >
+                  <option value="">Choose a doctor</option>
+                  {doctors.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.doctor_name}
+                      {d.department_name ? ` · ${d.department_name}` : ''}
+                      {d.waiting_patients_count ? ` · ${d.waiting_patients_count} waiting` : ''}
+                    </option>
+                  ))}
+                </select>
+                {selectedDoctor && (
+                  <p className="field-hint">
+                    {[roomLabel(selectedDoctor.room_number), `${selectedDoctor.avg_consult_minutes || 15} min per visit`, `₹${selectedDoctor.consultation_fee}`]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                )}
               </div>
 
-              <div className="space-y-2">
-                <span className="block text-xs font-semibold text-ink">Queue Priority Tier</span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <p className="label">Priority</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Priority">
                   {PRIORITY_OPTIONS.map((opt) => {
                     const active = priority === opt.id;
                     return (
                       <button
                         key={opt.id}
                         type="button"
+                        role="radio"
+                        aria-checked={active}
                         onClick={() => setPriority(opt.id)}
-                        className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-                          active ? `${opt.activeCls} ring-1 ring-current/20` : 'bg-white border-hairline hover:bg-surface'
+                        className={`${OPTION} ${
+                          active
+                            ? 'bg-cobalt-tint shadow-[inset_0_0_0_1px_var(--color-accent)]'
+                            : 'bg-card hover:bg-raised'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold">{opt.label}</span>
-                          {active && <span className="font-mono text-[10px] font-bold">✓</span>}
-                        </div>
-                        <p className="text-[11px] opacity-80 mt-1">{opt.desc}</p>
+                        <span className="flex items-center justify-between gap-2 text-sm font-medium text-ink">
+                          {opt.label}
+                          {active && <Check size={16} strokeWidth={1.5} className="text-cobalt" />}
+                        </span>
+                        <span className="mt-0.5 block text-[13px] leading-[18px] text-muted">{opt.desc}</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
-            </div>
+            </section>
 
-            {/* Card 2: Date Picker + Leave Guard */}
-            <div className="editorial-card p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-sm font-bold text-ink">Select Appointment Date (Next 30 Days)</h2>
-                  <p className="text-[11px] text-muted">Quick-pick next 7 days or choose a custom date.</p>
-                </div>
-                <input
-                  type="date"
-                  min={todayStr}
-                  max={maxDateStr}
-                  value={appointmentDate}
-                  onChange={(e) => {
-                    setAppointmentDate(e.target.value);
-                    setTimeSlot('');
-                  }}
-                  className="editorial-input w-auto py-1.5 px-3 font-mono text-xs"
-                />
-              </div>
+            {/* Day */}
+            <section className="card space-y-4 p-5">
+              <h2 className="text-sm font-semibold text-ink">Day</h2>
 
               <div className="grid grid-cols-7 gap-2">
                 {sevenDays.map((d) => {
                   const selected = appointmentDate === d.iso;
-                  const onLeaveThisDay =
-                    selectedDoctor?.upcoming_leaves?.some((lv) => d.iso >= lv.start_date && d.iso <= lv.end_date) || false;
+                  const onLeave = doctorIsOnLeaveOn(d.iso);
                   return (
                     <button
                       key={d.iso}
                       type="button"
+                      aria-pressed={selected}
+                      disabled={onLeave}
                       onClick={() => {
                         setAppointmentDate(d.iso);
                         setTimeSlot('');
                       }}
-                      className={`py-2.5 px-1 rounded-xl border text-center transition cursor-pointer ${
+                      className={`cursor-pointer rounded-lg py-2.5 text-center transition-colors shadow-[inset_0_0_0_1px_var(--color-hairline-strong)] ${
                         selected
-                          ? 'bg-cobalt border-cobalt text-white'
-                          : onLeaveThisDay
-                          ? 'bg-rose-50 border-rose-200 text-clinical-danger'
-                          : 'bg-surface border-hairline text-ink hover:border-cobalt/40'
+                          ? 'bg-cobalt text-white shadow-none'
+                          : onLeave
+                            ? 'cursor-not-allowed bg-raised text-faint line-through'
+                            : 'bg-card hover:bg-raised'
                       }`}
                     >
-                      <span className="block font-mono text-[10px] font-semibold opacity-80">{d.dow}</span>
-                      <span className="block font-display text-base font-bold mt-0.5">{d.dayNum}</span>
-                      <span className="block text-[10px] font-medium mt-0.5">
-                        {onLeaveThisDay ? 'Leave' : d.tag}
+                      <span className="block text-[13px] leading-4">{d.dow}</span>
+                      <span className="mt-0.5 block text-lg leading-6 font-medium">{d.dayNum}</span>
+                      <span className={`block text-xs leading-4 ${selected ? 'text-white' : 'text-muted'}`}>
+                        {onLeave ? 'Leave' : d.tag}
                       </span>
                     </button>
                   );
                 })}
               </div>
 
-              {slotsData.is_on_leave && (
-                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-clinical-danger">
-                  Scheduled Leave Notice: Doctor is unavailable on {appointmentDate}
-                  {slotsData.leave_reason ? ` (${slotsData.leave_reason})` : ''}. Please pick another date.
-                </div>
-              )}
-            </div>
-
-            {/* Card 3: Consultation Time Slots & Visit Notes */}
-            <div className="editorial-card p-6 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-sm font-bold text-ink">
-                  Available Time Slots • {appointmentDate}
-                </h2>
-                {slotsLoading && <span className="font-mono text-[11px] text-cobalt">Loading slots...</span>}
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={slotsData.is_on_leave}
-                  onClick={() => setTimeSlot('')}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer disabled:opacity-50 ${
-                    timeSlot === ''
-                      ? 'bg-cobalt text-white border-cobalt'
-                      : 'bg-surface border-hairline text-ink hover:border-cobalt/40'
-                  }`}
-                >
-                  Walk-In Live Queue (Next Open)
-                </button>
-
-                {(slotsData.slots || []).map((slot) => {
-                  const chosen = timeSlot === slot.time_slot;
-                  return (
-                    <button
-                      key={slot.time_slot}
-                      type="button"
-                      disabled={!slot.available || slotsData.is_on_leave}
-                      onClick={() => setTimeSlot(slot.time_slot)}
-                      className={`px-3.5 py-2 rounded-lg font-mono text-xs font-semibold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                        chosen
-                          ? 'bg-cobalt text-white border-cobalt'
-                          : 'bg-white border-hairline text-ink hover:bg-surface'
-                      }`}
-                    >
-                      {slot.time_slot} ({slot.booked_count}/{slot.capacity})
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1.5">
-                  Chief Complaint / Visit Notes (Optional)
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label htmlFor="slot-date" className="text-[13px] text-muted">
+                  Or pick another day, up to 30 days ahead
                 </label>
-                <textarea
-                  rows="3"
-                  placeholder="Describe symptoms, follow-up reason, or vitals note for the doctor..."
-                  value={symptoms}
-                  onChange={(e) => setSymptoms(e.target.value)}
-                  className="editorial-input resize-none"
+                <input
+                  id="slot-date"
+                  type="date"
+                  min={todayStr}
+                  max={maxDateStr}
+                  value={appointmentDate}
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    setAppointmentDate(e.target.value);
+                    setTimeSlot('');
+                  }}
+                  className="input w-auto font-mono"
                 />
               </div>
-            </div>
+
+              {slotsData.is_on_leave && (
+                <p role="alert" className="alert alert-danger">
+                  {selectedDoctor?.doctor_name || 'This doctor'} is on leave on {formatDate(appointmentDate)}
+                  {slotsData.leave_reason ? ` (${slotsData.leave_reason})` : ''}. Choose another day.
+                </p>
+              )}
+            </section>
+
+            {/* Time and notes */}
+            <section className="card space-y-4 p-5">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold text-ink">Time</h2>
+                <span className="text-xs text-faint">{formatDate(appointmentDate)}</span>
+              </div>
+
+              {slotsLoading ? (
+                <p className="text-[13px] text-muted">Loading the slots…</p>
+              ) : (
+                <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Time">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={timeSlot === ''}
+                    disabled={slotsData.is_on_leave}
+                    onClick={() => setTimeSlot('')}
+                    className={`seg ${timeSlot === '' ? 'seg-active' : ''}`}
+                  >
+                    Any time, walk-in queue
+                  </button>
+                  {(slotsData.slots || []).map((slot) => {
+                    const chosen = timeSlot === slot.time_slot;
+                    const full = !slot.available;
+                    return (
+                      <button
+                        key={slot.time_slot}
+                        type="button"
+                        role="radio"
+                        aria-checked={chosen}
+                        disabled={full || slotsData.is_on_leave}
+                        onClick={() => setTimeSlot(slot.time_slot)}
+                        title={`${slot.booked_count} of ${slot.capacity} booked`}
+                        className={`seg ${chosen ? 'seg-active' : ''} ${full ? 'cursor-not-allowed opacity-45' : ''}`}
+                      >
+                        <span className="font-mono">
+                          {String(slot.time_slot).includes('-') ? slot.time_slot : formatClock(slot.time_slot)}
+                        </span>
+                        <span className="ml-1.5 text-muted">
+                          {full ? 'Full' : `${slot.booked_count}/${slot.capacity}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="slot-notes" className="label">
+                  Reason for the visit <span className="font-normal text-faint">(optional)</span>
+                </label>
+                <textarea
+                  id="slot-notes"
+                  rows={3}
+                  placeholder="Symptoms, or the reason for a follow-up"
+                  value={symptoms}
+                  onChange={(e) => setSymptoms(e.target.value)}
+                  className="input resize-none"
+                />
+              </div>
+            </section>
           </div>
 
-          {/* Right Sticky Booking Summary Rail */}
-          <aside className="editorial-card p-6 border-cobalt/30 space-y-5 lg:sticky lg:top-24">
-            <div className="flex items-center justify-between">
-              <span className="editorial-eyebrow">Booking Summary</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-cobalt-tint text-cobalt font-mono text-[10px] font-bold">
-                Instant QR Pass
-              </span>
-            </div>
+          {/* Summary */}
+          <aside className="card space-y-4 p-5 lg:sticky lg:top-24">
+            <h2 className="text-sm font-semibold text-ink">Your visit</h2>
 
-            <div className="editorial-surface p-4 space-y-3 text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="text-muted">Patient</span>
-                <span className="font-bold text-ink text-right">
-                  {user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user?.username}
-                </span>
+            <dl className="space-y-2.5 text-sm">
+              {summary.map(([label, value]) => (
+                <div key={label} className="flex items-start justify-between gap-4">
+                  <dt className="shrink-0 text-muted">{label}</dt>
+                  <dd className="min-w-0 text-right text-ink">{value}</dd>
+                </div>
+              ))}
+              <div className="flex items-start justify-between gap-4 border-t border-hairline pt-3">
+                <dt className="shrink-0 font-medium text-ink">Consultation fee</dt>
+                <dd className="token-code text-xl text-ink">
+                  {selectedDoctor?.consultation_fee !== undefined ? `₹${selectedDoctor.consultation_fee}` : '—'}
+                </dd>
               </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-muted">Specialist</span>
-                <span className="font-bold text-ink text-right">{selectedDoctor?.doctor_name || '--'}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-muted">Clinic Room</span>
-                <span className="font-semibold text-ink text-right">{selectedDoctor?.room_number || 'OPD-101'}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-muted">Date &amp; Slot</span>
-                <span className="font-mono font-bold text-cobalt text-right">
-                  {appointmentDate} • {timeSlot || 'Live Queue'}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-muted">Priority Tier</span>
-                <span className="font-semibold text-ink capitalize">{priority.replace('_', ' ')}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-muted">Current Wait</span>
-                <span className="font-mono font-bold text-clinical-success">
-                  {selectedDoctor?.waiting_patients_count || 0} ahead (~{estWaitMins}m)
-                </span>
-              </div>
-              <div className="border-t border-hairline pt-3 flex justify-between items-center">
-                <span className="font-bold text-ink">Consultation Fee</span>
-                <span className="font-display text-xl font-bold text-ink">
-                  ₹{selectedDoctor?.consultation_fee ?? 500}
-                </span>
-              </div>
-            </div>
+            </dl>
 
-            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
-              <p className="text-xs font-bold text-clinical-success">SMS Turn Proximity Alert Enabled</p>
-              <p className="text-[11px] text-ink leading-relaxed">
-                Automatic notification triggers when 3 patients remain ahead of your turn.
+            {error && (
+              <p role="alert" className="field-error">
+                {error}
               </p>
-            </div>
+            )}
 
             <button
               type="submit"
               disabled={submitting || !selectedDoctorId || slotsData.is_on_leave}
-              className="w-full editorial-btn-primary py-3 text-sm"
+              className="btn btn-primary w-full"
             >
-              {submitting
-                ? 'Issuing Token & QR Pass...'
-                : timeSlot || appointmentDate > todayStr
-                ? 'Confirm Slot & Issue QR Pass →'
-                : 'Generate Live OPD Token →'}
+              {submitting ? 'Booking…' : timeSlot || appointmentDate > todayStr ? 'Book this slot' : 'Get a token'}
             </button>
           </aside>
         </form>

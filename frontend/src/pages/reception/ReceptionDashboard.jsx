@@ -10,9 +10,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useLanguage } from '../../context/LanguageContext';
 import hospitalService from '../../services/hospitalService';
 import opdService from '../../services/opdService';
+import PageLoader from '../../components/common/PageLoader';
+import { usePolling } from '../../hooks/usePolling';
+import { humanize } from '../../utils/format';
+import { apiErrorMessage } from '../../services/api';
 
 const PRIORITY_OPTIONS = [
   { id: 'normal', label: 'Normal' },
@@ -22,7 +25,6 @@ const PRIORITY_OPTIONS = [
 
 const ReceptionDashboard = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
-  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const isAuthorizedReception = Boolean(
@@ -65,11 +67,12 @@ const ReceptionDashboard = () => {
   useEffect(() => {
     if (!isAuthorizedReception) return;
     loadData(false);
-    const interval = setInterval(() => loadData(true), 5000);
-    return () => clearInterval(interval);
   }, [isAuthorizedReception, loadData]);
 
-  if (authLoading) return <div className="p-8 text-center text-muted text-sm">Checking authorization...</div>;
+  // Today's queue every 5 seconds, while the tab is visible
+  usePolling(() => loadData(true), 5000, isAuthorizedReception);
+
+  if (authLoading) return <PageLoader />;
   if (!isAuthorizedReception) {
     return <Navigate to="/dashboard" replace />;
   }
@@ -87,15 +90,11 @@ const ReceptionDashboard = () => {
         priority: formData.priority,
         symptoms: formData.symptoms,
       });
-      setMsg({ type: 'success', text: `Walk-in token ${created.token_code} issued cleanly.` });
+      setMsg({ type: 'success', text: `Walk-in token ${created.token_code} issued.` });
       setFormData({ patient: '', doctor: '', priority: 'normal', symptoms: '' });
       await loadData(true);
     } catch (err) {
-      const data = err.response?.data;
-      setMsg({
-        type: 'error',
-        text: data?.non_field_errors?.[0] || data?.doctor?.[0] || data?.detail || 'Could not generate token.',
-      });
+      setMsg({ type: 'error', text: apiErrorMessage(err, 'Could not issue the token.') });
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -103,199 +102,171 @@ const ReceptionDashboard = () => {
   };
 
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header Strip */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-6 border-b border-hairline">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="editorial-eyebrow">{t('receptionPortal')} · LIVE 5S QUEUE</span>
-          </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-            Front-Desk Operations
-          </h1>
-          <p className="text-xs sm:text-sm text-muted">
-            Signed in as <span className="font-semibold text-ink">{user.first_name || user.username}</span>. Issue walk-in OPD tokens, coordinate inpatient beds, and generate billing receipts.
-          </p>
+    <div className="page space-y-6 py-8">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Reception</h1>
+          <p className="page-desc">Issue walk-in tokens, then follow today's queue.</p>
         </div>
-
-        <div className="flex flex-wrap gap-2.5 shrink-0">
-          <button type="button" onClick={() => navigate('/beds')} className="editorial-btn-secondary">
-            Ward Admissions
+        <div className="page-actions">
+          <button type="button" onClick={() => navigate('/beds')} className="btn btn-secondary">
+            Ward beds
           </button>
-          <button
-            type="button"
-            onClick={() => navigate('/billing')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-clinical-success hover:opacity-95 text-white text-xs font-semibold transition cursor-pointer"
-          >
-            Billing &amp; PDF Receipts
+          <button type="button" onClick={() => navigate('/billing')} className="btn btn-secondary">
+            Invoices
           </button>
         </div>
       </div>
 
       {msg.text && (
         <div
-          className={`p-3.5 rounded-xl text-xs font-semibold border ${
-            msg.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-clinical-success'
-              : 'bg-rose-50 border-rose-200 text-clinical-danger'
+          role={msg.type === 'error' ? 'alert' : 'status'}
+          className={`rounded-lg px-3.5 py-2.5 text-[13px] leading-[18px] text-ink ${
+            msg.type === 'success' ? 'bg-success-tint' : 'bg-danger-tint'
           }`}
         >
           {msg.text}
         </div>
       )}
 
-      {/* 2-Column Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-6 items-start">
-        {/* Issue Walk-in Token Card */}
-        <div className="editorial-surface p-6 space-y-4">
-          <h2 className="font-display text-base font-bold text-ink">Issue Walk-In OPD Token</h2>
-          <form onSubmit={handleIssueToken} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">Registered Patient *</label>
-              <select
-                required
-                value={formData.patient}
-                onChange={(e) => setFormData({ ...formData, patient: e.target.value })}
-                className="editorial-input"
-              >
-                <option value="">Select Patient</option>
-                {patients.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.user?.first_name} {p.user?.last_name} ({p.patient_id})
-                  </option>
-                ))}
-              </select>
-            </div>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        {/* Issue a walk-in token */}
+        <form onSubmit={handleIssueToken} className="card space-y-4 p-5">
+          <h2 className="text-sm font-semibold text-ink">Issue a walk-in token</h2>
 
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">On-Duty Doctor *</label>
-              <select
-                required
-                value={formData.doctor}
-                onChange={(e) => setFormData({ ...formData, doctor: e.target.value })}
-                className="editorial-input"
-              >
-                <option value="">Select Doctor</option>
-                {doctors.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.doctor_name} · {d.room_number}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">Priority</label>
-              <div className="grid grid-cols-3 gap-2">
-                {PRIORITY_OPTIONS.map((opt) => {
-                  const selected = formData.priority === opt.id;
-                  const isEmergency = opt.id === 'emergency';
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setFormData({ ...formData, priority: opt.id })}
-                      className={`py-2 px-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                        selected
-                          ? isEmergency
-                            ? 'border-clinical-danger bg-rose-50 text-clinical-danger'
-                            : 'border-cobalt bg-cobalt-tint text-cobalt'
-                          : isEmergency
-                          ? 'border-hairline bg-white text-clinical-danger hover:bg-rose-50/40'
-                          : 'border-hairline bg-white text-muted hover:text-ink'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">Chief Complaint</label>
-              <textarea
-                rows="3"
-                value={formData.symptoms}
-                onChange={(e) => setFormData({ ...formData, symptoms: e.target.value })}
-                placeholder="Brief walk-in notes..."
-                className="editorial-input resize-none"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full editorial-btn-primary py-2.5"
+          <div>
+            <label htmlFor="walkin-patient" className="label">Patient</label>
+            <select
+              id="walkin-patient"
+              required
+              value={formData.patient}
+              onChange={(e) => setFormData({ ...formData, patient: e.target.value })}
+              className="input"
             >
-              {submitting ? 'Generating...' : 'Issue OPD Token'}
-            </button>
-          </form>
-        </div>
+              <option value="">Choose a patient</option>
+              {patients.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.user?.first_name} {p.user?.last_name} ({p.patient_id})
+                </option>
+              ))}
+            </select>
+          </div>
 
-        {/* Today's Live OPD Queue Table */}
-        <div className="editorial-card overflow-hidden">
-          <div className="px-6 py-4 border-b border-hairline flex flex-wrap justify-between items-center gap-2">
-            <h2 className="font-display text-base font-bold text-ink">Today&apos;s Live OPD Queue Desk</h2>
-            <span className="font-mono text-[11px] font-semibold text-clinical-success uppercase">
-              {tokens.length} ACTIVE TOKENS · {t('liveQueueActive')}
-            </span>
+          <div>
+            <label htmlFor="walkin-doctor" className="label">Doctor on duty</label>
+            <select
+              id="walkin-doctor"
+              required
+              value={formData.doctor}
+              onChange={(e) => setFormData({ ...formData, doctor: e.target.value })}
+              className="input"
+            >
+              <option value="">Choose a doctor</option>
+              {doctors.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.doctor_name} · {d.room_number}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <p className="label">Priority</p>
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Priority">
+              {PRIORITY_OPTIONS.map((opt) => {
+                const selected = formData.priority === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setFormData({ ...formData, priority: opt.id })}
+                    className={`h-9 rounded-lg border text-[13px] font-medium transition-colors cursor-pointer ${
+                      selected
+                        ? 'border-cobalt bg-cobalt-tint text-cobalt'
+                        : 'border-hairline-strong bg-card text-muted hover:text-ink'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="walkin-reason" className="label">Reason for visit</label>
+            <textarea
+              id="walkin-reason"
+              rows={3}
+              value={formData.symptoms}
+              onChange={(e) => setFormData({ ...formData, symptoms: e.target.value })}
+              placeholder="Short note from the desk"
+              className="input resize-none"
+            />
+          </div>
+
+          <button type="submit" disabled={submitting} className="btn btn-primary w-full">
+            {submitting ? 'Issuing…' : 'Issue token'}
+          </button>
+        </form>
+
+        {/* Today's queue */}
+        <div className="card overflow-hidden">
+          <div className="card-header">
+            <h2 className="card-title">Today's queue</h2>
+            <span className="text-xs text-faint">{tokens.length} tokens · refreshes every 5 seconds</span>
           </div>
 
           {loading ? (
-            <div className="py-12 text-center text-muted text-xs">Loading live tokens...</div>
+            <PageLoader label="Loading today's tokens" />
           ) : tokens.length === 0 ? (
-            <div className="py-12 text-center text-muted text-xs">No tokens issued yet today.</div>
+            <div className="empty-state">
+              <h3 className="text-base font-semibold text-ink">No tokens issued yet today</h3>
+              <p className="mt-1 text-[13px]">Tokens issued at the desk appear here.</p>
+            </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="bg-surface border-b border-hairline font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">
-                    <th className="py-3 px-5">Token</th>
-                    <th className="py-3 px-4">Patient</th>
-                    <th className="py-3 px-4">Doctor</th>
-                    <th className="py-3 px-4">Priority</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-5 text-right">Next Action</th>
+                  <tr>
+                    <th scope="col" className="th">Token</th>
+                    <th scope="col" className="th">Patient</th>
+                    <th scope="col" className="th">Doctor</th>
+                    <th scope="col" className="th">Priority</th>
+                    <th scope="col" className="th">Status</th>
+                    <th scope="col" className="th text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-hairline">
-                  {tokens.map((tok) => (
-                    <tr key={tok.id} className="hover:bg-surface/50 transition">
-                      <td className="py-3.5 px-5 font-mono font-bold text-cobalt">{tok.token_code}</td>
-                      <td className="py-3.5 px-4 font-semibold text-ink">{tok.patient_name}</td>
-                      <td className="py-3.5 px-4 text-muted">{tok.doctor_name}</td>
-                      <td className={`py-3.5 px-4 capitalize font-semibold ${
-                        tok.priority === 'emergency'
-                          ? 'text-clinical-danger'
-                          : tok.priority === 'senior_citizen'
-                          ? 'text-clinical-warning'
-                          : 'text-muted'
-                      }`}>
-                        {tok.priority.replace('_', ' ')}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className={`font-mono text-[10px] font-bold uppercase ${
-                          tok.status === 'called' || tok.status === 'in_progress'
-                            ? 'text-cobalt'
-                            : tok.status === 'completed'
-                            ? 'text-clinical-success'
-                            : 'text-muted'
-                        }`}>
-                          {tok.status}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/billing?patient=${tok.patient}&token=${tok.id}&new=1`)}
-                          className="font-mono text-[11px] font-semibold text-cobalt hover:underline cursor-pointer"
-                        >
-                          Invoice →
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                <tbody>
+                  {tokens.map((tok) => {
+                    const priorityBadge =
+                      tok.priority === 'emergency' ? 'badge-danger' : tok.priority === 'senior_citizen' ? 'badge-warning' : 'badge-neutral';
+                    const statusBadge =
+                      tok.status === 'called' || tok.status === 'in_progress' ? 'badge-accent' : 'badge-neutral';
+                    return (
+                      <tr key={tok.id} className="transition-colors hover:bg-raised/60">
+                        <td className="td font-mono font-medium text-cobalt">{tok.token_code}</td>
+                        <td className="td">{tok.patient_name}</td>
+                        <td className="td">{tok.doctor_name}</td>
+                        <td className="td">
+                          <span className={`badge ${priorityBadge}`}>{humanize(tok.priority)}</span>
+                        </td>
+                        <td className="td">
+                          <span className={`badge ${statusBadge}`}>{humanize(tok.status)}</span>
+                        </td>
+                        <td className="td text-right">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/billing?patient=${tok.patient}&token=${tok.id}&new=1`)}
+                            className="cursor-pointer text-[13px] font-medium text-cobalt hover:underline"
+                          >
+                            Invoice
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { requireAuth } from '../auth';
 import { fetchMedicalRecordsDetailed } from '../serializers';
-import { AppEnv, AuthUser, isAdminUser, nowIso, parseIntId, recordAuditLog } from '../utils';
+import { AppEnv, fail, AuthUser, isAdminUser, nowIso, parseIntId, recordAuditLog } from '../utils';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_EXTS = ['.pdf', '.png', '.jpg', '.jpeg', '.txt'];
@@ -64,10 +64,14 @@ async function parseRecordPayload(c: { req: { header: (n: string) => string | un
       const dotIdx = lowerName.lastIndexOf('.');
       const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
       if (!ALLOWED_EXTS.includes(ext)) {
-        return { error: { attachment: ['Only .pdf, .png, .jpg, .jpeg, and .txt files are allowed.'] } };
+        return {
+          failure: { detail: 'Only .pdf, .png, .jpg, .jpeg, and .txt files are allowed.', field: 'attachment' },
+        };
       }
       if (f.size > MAX_UPLOAD_BYTES) {
-        return { error: { attachment: ['Uploaded lab report exceeds the 5 MB safety limit.'] } };
+        return {
+          failure: { detail: 'Uploaded lab report exceeds the 5 MB safety limit.', field: 'attachment' },
+        };
       }
       const bytes = new Uint8Array(await f.arrayBuffer());
       fileMeta = {
@@ -121,17 +125,17 @@ recordsRoutes.post('/', requireAuth, async (c) => {
   }
 
   const parsed = await parseRecordPayload(c);
-  if ('error' in parsed) return c.json(parsed.error, 400);
+  if ('failure' in parsed) return c.json(parsed.failure, 400);
 
   const { fields, fileMeta } = parsed;
   const patientId = parseIntId(fields.patient as string);
   const title = String(fields.title || '').trim();
   const recordType = String(fields.record_type || 'visit_note').trim();
-  if (!patientId) return c.json({ patient: ['Patient ID is required.'] }, 400);
-  if (!title) return c.json({ title: ['Title is required.'] }, 400);
+  if (!patientId) return fail(c, 400, 'Patient ID is required.', 'patient');
+  if (!title) return fail(c, 400, 'Title is required.', 'title');
 
   const rxParsed = parsePrescriptionItems(fields.prescription_items);
-  if (rxParsed.error) return c.json({ prescription_items: [rxParsed.error] }, 400);
+  if (rxParsed.error) return fail(c, 400, rxParsed.error, 'prescription_items');
 
   const ts = nowIso();
   const res = await c.env.DB
@@ -245,13 +249,13 @@ recordsRoutes.put('/:pk', requireAuth, async (c) => {
   }
 
   const parsed = await parseRecordPayload(c);
-  if ('error' in parsed) return c.json(parsed.error, 400);
+  if ('failure' in parsed) return c.json(parsed.failure, 400);
   const { fields, fileMeta } = parsed;
 
   let rxJson = String(existing.prescription_items || '[]');
   if (fields.prescription_items !== undefined) {
     const rxParsed = parsePrescriptionItems(fields.prescription_items);
-    if (rxParsed.error) return c.json({ prescription_items: [rxParsed.error] }, 400);
+    if (rxParsed.error) return fail(c, 400, rxParsed.error, 'prescription_items');
     rxJson = JSON.stringify(rxParsed.items);
   }
 

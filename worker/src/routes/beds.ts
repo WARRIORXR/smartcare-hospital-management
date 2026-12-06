@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { requireAuth } from '../auth';
 import { fetchAdmissionsDetailed, fetchBedsDetailed, fetchWardsWithBeds } from '../serializers';
-import { AppEnv, fullName, isAdminUser, isClinicalStaffUser, nowIso, parseIntId, recordAuditLog } from '../utils';
+import { AppEnv, fail, fullName, isAdminUser, isClinicalStaffUser, nowIso, parseIntId, recordAuditLog } from '../utils';
 
 export const bedsRoutes = new Hono<AppEnv>({ strict: false });
 
@@ -60,10 +60,10 @@ bedsRoutes.post('/wards', requireAuth, async (c) => {
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const name = String(body.name || '').trim();
   const wardType = String(body.ward_type || 'general').trim();
-  if (!name) return c.json({ name: ['Ward name is required.'] }, 400);
+  if (!name) return fail(c, 400, 'Ward name is required.', 'name');
 
   const dup = await c.env.DB.prepare('SELECT id FROM wards WHERE name = ?').bind(name).first();
-  if (dup) return c.json({ name: ['Ward with this name already exists.'] }, 400);
+  if (dup) return fail(c, 400, 'Ward with this name already exists.', 'name');
 
   const res = await c.env.DB
     .prepare('INSERT INTO wards (name, ward_type, department_id, total_beds, floor_number, is_active) VALUES (?, ?, ?, ?, ?, ?)')
@@ -169,22 +169,22 @@ bedsRoutes.post('/admissions/auto-admit', requireAuth, async (c) => {
   let docId = parseIntId(body.attending_doctor_id as string);
   const preferredWardId = parseIntId(body.preferred_ward_id as string);
 
-  if (!diagnosis) return c.json({ diagnosis: ['Diagnosis is required.'] }, 400);
+  if (!diagnosis) return fail(c, 400, 'Diagnosis is required.', 'diagnosis');
 
   if (tokenId) {
     const tok = await c.env.DB.prepare('SELECT id, patient_id, doctor_id FROM opd_tokens WHERE id = ?').bind(tokenId).first<Record<string, unknown>>();
-    if (!tok) return c.json({ error: 'Token not found.' }, 404);
+    if (!tok) return fail(c, 404, 'Token not found.');
     patientId = Number(tok.patient_id);
     if (!docId && tok.doctor_id) docId = Number(tok.doctor_id);
   } else if (!patientId) {
-    return c.json({ error: 'Either token_id or patient_id must be provided.' }, 400);
+    return fail(c, 400, 'Either token_id or patient_id must be provided.');
   }
 
   const pat = await c.env.DB
     .prepare('SELECT p.id, u.first_name, u.last_name, u.username FROM patients p JOIN users u ON u.id = p.user_id WHERE p.id = ?')
     .bind(patientId)
     .first<Record<string, unknown>>();
-  if (!pat) return c.json({ error: 'Patient not found.' }, 404);
+  if (!pat) return fail(c, 404, 'Patient not found.');
   const patName = fullName(pat.first_name as string, pat.last_name as string, pat.username as string);
 
   const existingAdm = await c.env.DB
@@ -196,7 +196,7 @@ bedsRoutes.post('/admissions/auto-admit', requireAuth, async (c) => {
     .bind(patientId)
     .first<Record<string, unknown>>();
   if (existingAdm) {
-    return c.json({ error: `Patient ${patName} is already admitted to Bed ${String(existingAdm.bed_number)} in ${String(existingAdm.ward_name)}.` }, 400);
+    return fail(c, 400, `Patient ${patName} is already admitted to Bed ${String(existingAdm.bed_number)} in ${String(existingAdm.ward_name)}.`);
   }
 
   if (!docId && user.doctor_profile_id) docId = user.doctor_profile_id;
@@ -223,14 +223,12 @@ bedsRoutes.post('/admissions/auto-admit', requireAuth, async (c) => {
       .bind(wardType)
       .first<Record<string, unknown>>();
     const total = Number(counts?.total || 0);
-    return c.json(
-      {
-        error: `No available beds in ${wardType.toUpperCase()} wards. All ${total} beds are currently occupied or being cleaned.`,
-        ward_type: wardType,
-        total_beds: total,
-        occupied_beds: Number(counts?.occupied || 0),
-      },
-      400
+    return fail(
+      c,
+      400,
+      total > 0
+        ? `No free bed in the ${wardType} ward. All ${total} beds are occupied or being cleaned.`
+        : `The hospital has no ${wardType} ward.`
     );
   }
 
@@ -262,7 +260,7 @@ bedsRoutes.post('/admissions/auto-admit', requireAuth, async (c) => {
   const [admissionData] = await fetchAdmissionsDetailed(c.env.DB, 'WHERE a.id = ?', [admId]);
   return c.json(
     {
-      message: `Patient ${patName} admitted successfully! Auto-assigned Bed ${String(assigned.bed_number)} in ${String(assigned.ward_name)}.`,
+      message: `${patName} admitted to bed ${String(assigned.bed_number)} in ${String(assigned.ward_name)}.`,
       admission: admissionData,
       assigned_bed: {
         id: bedId,
@@ -291,7 +289,7 @@ bedsRoutes.post('/admissions/:pk/discharge', requireAuth, async (c) => {
         .first<Record<string, unknown>>()
     : null;
   if (!adm) return c.json({ detail: 'Not found.' }, 404);
-  if (adm.status === 'discharged') return c.json({ error: 'Patient has already been discharged.' }, 400);
+  if (adm.status === 'discharged') return fail(c, 400, 'Patient has already been discharged.');
 
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const notes = String(body.discharge_notes || '');
@@ -316,7 +314,7 @@ bedsRoutes.post('/admissions/:pk/discharge', requireAuth, async (c) => {
   const patName = fullName(adm.first_name as string, adm.last_name as string, adm.username as string);
 
   return c.json({
-    message: `Patient ${patName} discharged successfully. Bed ${String(adm.bed_number)} is now Available again.`,
+    message: `${patName} is discharged. Bed ${String(adm.bed_number)} is free again.`,
     admission: admData,
     bed: bedData,
   });
@@ -361,11 +359,11 @@ bedsRoutes.patch('/:pk/status', requireAuth, async (c) => {
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const newStatus = String(body.status || '');
   const valid = ['available', 'occupied', 'cleaning', 'maintenance', 'reserved'];
-  if (!valid.includes(newStatus)) return c.json({ error: `Invalid status '${newStatus}'. Allowed: ${valid.join(', ')}` }, 400);
+  if (!valid.includes(newStatus)) return fail(c, 400, `Invalid status '${newStatus}'. Allowed: ${valid.join(', ')}`);
 
   await c.env.DB.prepare('UPDATE beds SET status = ?, updated_at = ? WHERE id = ?').bind(newStatus, nowIso(), id).run();
   const [updated] = await fetchBedsDetailed(c.env.DB, true, { id: id! });
-  return c.json({ message: `Bed ${String(bed.bed_number)} status updated to ${updated.status_display}.`, bed: updated });
+  return c.json({ message: `Bed ${String(bed.bed_number)} set to ${String(updated.status_display).toLowerCase()}.`, bed: updated });
 });
 
 bedsRoutes.get('/', requireAuth, async (c) => {

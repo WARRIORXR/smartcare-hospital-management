@@ -1,13 +1,16 @@
 /**
  * src/pages/ResetPassword.jsx
  * ---------------------------
- * Editorial Clinical Password Reset Confirmation Page.
+ * Set a new password after opening a reset link.
  */
 
 import React, { useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import authService from '../services/authService';
 import { BrandLogo } from '../components/common/Navbar';
+import LanguageSwitcher from '../components/common/LanguageSwitcher';
+import PageTitle from '../components/common/PageTitle';
 
 const ResetPassword = () => {
   const { uid, token } = useParams();
@@ -17,32 +20,32 @@ const ResetPassword = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [success, setSuccess] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     if (newPassword !== confirmPassword) {
-      setError('Passwords do not match.');
+      setError('The two passwords do not match.');
       return;
     }
 
+    setLoading(true);
     try {
-      setLoading(true);
-      const res = await authService.confirmPasswordReset({
+      await authService.confirmPasswordReset({
         uid,
         token,
         new_password: newPassword,
         confirm_password: confirmPassword,
       });
-      setSuccess(res.message);
+      setSuccess(true);
       setTimeout(() => navigate('/login'), 2000);
     } catch (err) {
       const data = err.response?.data;
       if (data?.new_password) {
         setError(Array.isArray(data.new_password) ? data.new_password[0] : data.new_password);
       } else {
-        setError(data?.detail || 'Invalid or expired password reset link.');
+        setError(data?.detail || 'This reset link is invalid or has expired. Ask for a new one.');
       }
     } finally {
       setLoading(false);
@@ -50,71 +53,79 @@ const ResetPassword = () => {
   };
 
   return (
-    <div className="min-h-screen bg-surface flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md space-y-6">
-        <div className="flex justify-center">
-          <BrandLogo size="lg" />
-        </div>
+    <div className="flex min-h-screen flex-col bg-card px-6 py-6 sm:px-12">
+      <PageTitle title="Set a new password" />
 
-        <div className="editorial-card p-7 sm:p-8 space-y-5">
-          <div className="space-y-1">
-            <p className="editorial-eyebrow">Credential Update</p>
-            <h1 className="font-display text-xl font-bold text-ink">Choose New Strong Password</h1>
-            <p className="text-xs text-muted leading-relaxed">
-              Minimum 8 characters with uppercase, lowercase, and a number or symbol.
-            </p>
-          </div>
+      <div className="flex items-center justify-between gap-3">
+        <Link to="/" aria-label="SmartCare Hospital home" className="self-start">
+          <BrandLogo />
+        </Link>
+        <LanguageSwitcher />
+      </div>
 
-          {success && (
-            <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-clinical-success font-semibold">
-              {success} Redirecting to sign in...
-            </div>
-          )}
-          {error && (
-            <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-clinical-danger font-medium">
-              {error}
-            </div>
-          )}
+      <main className="mx-auto my-auto w-full max-w-[400px] py-10">
+        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">Set a new password</h1>
+        <p className="mt-1 text-sm text-muted">
+          At least 8 characters, with an uppercase letter, a lowercase letter and a number or symbol.
+        </p>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+        {success ? (
+          <p role="status" className="mt-5 rounded-lg bg-success-tint px-4 py-3 text-sm leading-5 text-ink">
+            Your password is changed. Taking you to sign in.
+          </p>
+        ) : (
+          <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
+            {error && (
+              <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sm leading-[18px] text-danger">
+                {error}
+              </div>
+            )}
+
             <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">New Password</label>
+              <label htmlFor="new-password" className="label">
+                New password
+              </label>
               <input
+                id="new-password"
                 type="password"
+                autoComplete="new-password"
                 required
+                minLength={8}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Min 8 chars, A-Z, a-z, 0-9"
-                className="editorial-input font-mono"
+                className="input"
               />
             </div>
+
             <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">Confirm Password</label>
+              <label htmlFor="confirm-password" className="label">
+                Repeat the new password
+              </label>
               <input
+                id="confirm-password"
                 type="password"
+                autoComplete="new-password"
                 required
+                minLength={8}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Repeat new password"
-                className="editorial-input font-mono"
+                className="input"
               />
             </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full editorial-btn-primary py-2.5 text-sm"
-            >
-              {loading ? 'Updating Password...' : 'Update Password'}
+
+            <button type="submit" disabled={loading} className="btn btn-primary btn-lg w-full">
+              {loading ? 'Saving…' : 'Save new password'}
             </button>
           </form>
+        )}
 
-          <div className="pt-3 border-t border-hairline text-center text-xs">
-            <Link to="/login" className="text-cobalt font-semibold hover:underline">
-              ← Back to Sign In
-            </Link>
-          </div>
-        </div>
-      </div>
+        <p className="mt-6 text-center text-sm text-muted">
+          <Link to="/login" className="inline-flex items-center gap-1.5 font-medium text-cobalt hover:underline">
+            <ArrowLeft size={16} strokeWidth={1.5} />
+            Back to sign in
+          </Link>
+        </p>
+      </main>
     </div>
   );
 };

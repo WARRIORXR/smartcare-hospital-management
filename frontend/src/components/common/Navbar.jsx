@@ -1,292 +1,205 @@
 /**
  * src/components/common/Navbar.jsx
- * ---------------------------------
- * Editorial Clinical Navigation Bar with role links & EN / HI / PA Language Switcher.
+ * --------------------------------
+ * Top navigation for signed-in pages: brand, the role's sections,
+ * the language switcher and the signed-in user.
  */
 
 import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
+import {
+  BedDouble, ChartColumn, ClipboardPen, Droplets, FileText, Inbox, LayoutDashboard,
+  Menu, MonitorPlay, Receipt, ReceiptText, Route, Stethoscope, Ticket, TicketCheck,
+  UserCog, Users, X,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import LanguageSwitcher from './LanguageSwitcher';
 
-const LANG_OPTIONS = [
-  { code: 'en', label: 'EN' },
-  { code: 'hi', label: 'हिं' },
-  { code: 'pa', label: 'ਪੰ' },
-];
+const ROLE_LABEL = {
+  patient: 'Patient',
+  doctor: 'Doctor',
+  reception: 'Reception',
+  admin: 'Administrator',
+  bloodbank_staff: 'Blood bank',
+};
 
-export const BrandLogo = ({ size = 'md' }) => {
+const NAV = {
+  patient: [
+    { path: '/patient/dashboard', label: 'Portal', icon: LayoutDashboard },
+    { path: '/patient/book-token', label: 'Book a token', icon: Ticket },
+    { path: '/patient/doctors', label: 'Doctors', icon: Stethoscope },
+    { path: '/patient/tokens', label: 'Passes', icon: TicketCheck },
+    { path: '/patient/journey', label: 'Care journey', icon: Route },
+    { path: '/records', label: 'Records', icon: FileText },
+    { path: '/billing', label: 'Billing', icon: Receipt },
+  ],
+  doctor: [
+    { path: '/doctor/dashboard', label: 'OPD queue', icon: LayoutDashboard },
+    { path: '/records/new', label: 'Write a record', icon: ClipboardPen },
+    { path: '/records', label: 'Records', icon: FileText },
+    { path: '/beds/inpatients', label: 'Inpatients', icon: BedDouble },
+    { path: '/bloodbank/requests', label: 'Blood requests', icon: Droplets },
+    { path: '/billing', label: 'Billing', icon: Receipt },
+    { path: '/display', label: 'TV display', icon: MonitorPlay },
+  ],
+  reception: [
+    { path: '/reception/dashboard', label: 'Reception', icon: LayoutDashboard },
+    { path: '/beds', label: 'Ward beds', icon: BedDouble },
+    { path: '/beds/inpatients', label: 'Inpatients', icon: BedDouble },
+    { path: '/billing/new', label: 'New invoice', icon: ReceiptText },
+    { path: '/billing', label: 'Invoices', icon: Receipt },
+    { path: '/bloodbank/requests', label: 'Blood requests', icon: Droplets },
+    { path: '/display', label: 'TV display', icon: MonitorPlay },
+  ],
+  bloodbank_staff: [
+    { path: '/bloodbank/stock', labelKey: 'navBloodStock', icon: Droplets },
+    { path: '/bloodbank/requests', labelKey: 'navBloodRequests', icon: Inbox },
+    { path: '/bloodbank/donors', labelKey: 'navDonors', icon: Users },
+  ],
+  admin: [
+    { path: '/admin/dashboard', labelKey: 'navAnalytics', icon: ChartColumn },
+    { path: '/admin/manage', label: 'Staff and clinics', icon: UserCog },
+    { path: '/beds', label: 'Ward beds', icon: BedDouble },
+    { path: '/bloodbank', label: 'Blood bank', icon: Droplets },
+    { path: '/billing', label: 'Billing', icon: Receipt },
+    { path: '/display', label: 'TV display', icon: MonitorPlay },
+  ],
+};
+
+/** Flat cobalt tile with the SmartCare cross, matching /favicon.svg. */
+export const BrandMark = ({ size = 28 }) => (
+  <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
+    <rect width="32" height="32" rx="8" fill="var(--color-accent)" />
+    <path d="M16 9v14M9 16h14" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+  </svg>
+);
+
+export const BrandLogo = () => {
   const { t } = useLanguage();
-  const boxCls = size === 'lg' ? 'w-10 h-10 rounded-xl' : 'w-8 h-8 rounded-lg';
-  const iconSize = size === 'lg' ? 20 : 16;
-
   return (
-    <div className="flex items-center gap-2.5 select-none">
-      <div className={`${boxCls} bg-cobalt flex items-center justify-center text-white shrink-0`}>
-        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-      </div>
-      <div className="flex items-center gap-2">
-        <span className="font-display text-lg font-bold text-ink tracking-tight">{t('brand')}</span>
-        <span className="font-mono text-[10px] font-semibold bg-cobalt-tint text-cobalt px-1.5 py-0.5 rounded border border-cobalt/15">
-          {t('hms')} v2.0
-        </span>
-      </div>
-    </div>
+    <span className="flex select-none items-center gap-2">
+      <BrandMark />
+      <span className="text-[17px] font-semibold tracking-[-0.01em] text-ink">{t('brand')}</span>
+    </span>
   );
 };
 
 const Navbar = () => {
   const { user, logout, getDashboardPath } = useAuth();
-  const { lang, setLang, t } = useLanguage();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  if (!user) return null;
+
+  const links = (NAV[user.role] || [{ path: getDashboardPath(user.role), label: 'Home', icon: LayoutDashboard }]).map(
+    (link) => (link.labelKey ? { ...link, label: t(link.labelKey) } : link)
+  );
+
+  // An exact match wins, so "/beds" is not also marked active on "/beds/inpatients".
+  const exact = links.find((l) => l.path === location.pathname);
+  const isCurrent = (path) => (exact ? exact.path === path : location.pathname.startsWith(`${path}/`));
+
+  const go = (path) => {
+    setMenuOpen(false);
+    navigate(path);
+  };
 
   const handleLogout = () => {
-    setMobileMenuOpen(false);
+    setMenuOpen(false);
     logout();
     navigate('/login');
   };
 
-  const getRoleBadge = (role) => {
-    switch (role) {
-      case 'patient':
-        return 'bg-emerald-50 text-clinical-success border-emerald-200';
-      case 'doctor':
-        return 'bg-cobalt-tint text-cobalt border-cobalt/20';
-      case 'reception':
-        return 'bg-cobalt-tint text-cobalt border-cobalt/20';
-      case 'admin':
-        return 'bg-surface text-ink border-hairline';
-      case 'bloodbank_staff':
-        return 'bg-rose-50 text-clinical-danger border-rose-200';
-      default:
-        return 'bg-surface text-muted border-hairline';
-    }
-  };
-
-  const getRoleLabel = (role) => {
-    switch (role) {
-      case 'patient': return 'PATIENT';
-      case 'doctor': return 'DOCTOR';
-      case 'reception': return 'RECEPTIONIST';
-      case 'admin': return 'ADMIN';
-      case 'bloodbank_staff': return 'BLOOD BANK';
-      default: return role?.toUpperCase() || 'USER';
-    }
-  };
-
-  const isCurrent = (path) => {
-    if (location.pathname === path) return true;
-    if (path !== '/' && location.pathname.startsWith(`${path}/`)) return true;
-    return false;
-  };
-
-  const getNavLinks = () => {
-    if (!user) return [];
-    switch (user.role) {
-      case 'patient':
-        return [
-          { name: 'Portal', path: '/patient/dashboard' },
-          { name: 'Queues', path: '/patient/book-token' },
-          { name: 'Doctors', path: '/patient/doctors' },
-          { name: 'Passes', path: '/patient/tokens' },
-          { name: 'Journey', path: '/patient/journey' },
-          { name: 'Records', path: '/records' },
-          { name: 'Billing', path: '/billing' },
-        ];
-      case 'doctor':
-        return [
-          { name: 'OPD Queue', path: '/doctor/dashboard' },
-          { name: 'Write Rx', path: '/records/new' },
-          { name: 'Records', path: '/records' },
-          { name: 'Inpatients', path: '/beds/inpatients' },
-          { name: 'Blood Req', path: '/bloodbank/requests' },
-          { name: 'Billing', path: '/billing' },
-        ];
-      case 'reception':
-        return [
-          { name: 'Reception', path: '/reception/dashboard' },
-          { name: 'Ward Grid', path: '/beds' },
-          { name: 'Inpatients', path: '/beds/inpatients' },
-          { name: 'New Bill', path: '/billing/new' },
-          { name: 'Invoices', path: '/billing' },
-          { name: 'Blood Req', path: '/bloodbank/requests' },
-        ];
-      case 'admin':
-        return [
-          { name: t('navAnalytics'), path: '/admin/dashboard' },
-          { name: 'Staff', path: '/admin/manage' },
-          { name: 'Ward Grid', path: '/beds' },
-          { name: 'Inpatients', path: '/beds/inpatients' },
-          { name: 'Blood Bank', path: '/bloodbank' },
-          { name: 'Billing', path: '/billing' },
-        ];
-      case 'bloodbank_staff':
-        return [
-          { name: t('navBloodStock'), path: '/bloodbank/stock' },
-          { name: t('navBloodRequests'), path: '/bloodbank/requests' },
-          { name: t('navDonors'), path: '/bloodbank/donors' },
-        ];
-      default:
-        return [{ name: 'Dashboard', path: getDashboardPath(user.role) }];
-    }
-  };
-
-  const navLinks = getNavLinks();
+  const fullName = [user.first_name, user.last_name].filter(Boolean).join(' ') || user.username;
+  const roleLine = `${ROLE_LABEL[user.role] || user.role}${user.patient_id ? ` · ${user.patient_id}` : ''}`;
 
   return (
-    <header className="bg-white/95 backdrop-blur-md border-b border-hairline sticky top-0 z-40">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-16 gap-3">
-          <div className="flex items-center gap-5 min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                navigate(user ? getDashboardPath(user.role) : '/');
-              }}
-              className="cursor-pointer shrink-0 focus:outline-none"
-            >
-              <BrandLogo />
-            </button>
+    <header className="sticky top-0 z-40 border-b border-hairline bg-card/95 backdrop-blur">
+      <div className="page flex h-14 items-center justify-between gap-4">
+        <div className="flex min-w-0 flex-1 items-center gap-6">
+          <button
+            type="button"
+            onClick={() => go(getDashboardPath(user.role))}
+            className="flex shrink-0 cursor-pointer items-center gap-2"
+            aria-label="SmartCare home"
+          >
+            <BrandLogo />
+          </button>
 
-            {user && (
-              <nav className="hidden lg:flex items-center gap-1 overflow-x-auto">
-                {navLinks.map((link) => (
-                  <Link
-                    key={link.path}
-                    to={link.path}
-                    className={`px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
-                      isCurrent(link.path)
-                        ? 'text-cobalt font-semibold bg-cobalt-tint/60'
-                        : 'text-muted hover:text-ink hover:bg-surface'
-                    }`}
-                  >
-                    {link.name}
-                  </Link>
-                ))}
-              </nav>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            {/* Multilingual EN / Hindi / Punjabi Switcher */}
-            <div className="inline-flex rounded-lg border border-hairline bg-surface p-0.5">
-              {LANG_OPTIONS.map((opt) => (
-                <button
-                  key={opt.code}
-                  type="button"
-                  onClick={() => setLang(opt.code)}
-                  className={`px-2 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer ${
-                    lang === opt.code
-                      ? 'bg-cobalt text-white'
-                      : 'text-muted hover:text-ink'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {user ? (
-              <>
-                <span className={`hidden sm:inline-flex items-center font-mono text-[10px] px-2.5 py-1 rounded-md font-semibold border tracking-wider ${getRoleBadge(user.role)}`}>
-                  {getRoleLabel(user.role)}
-                </span>
-
-                <div className="text-right hidden md:block">
-                  <p className="text-xs font-semibold text-ink leading-tight">
-                    {user.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user.username}
-                  </p>
-                  <p className="text-[10px] text-muted font-mono">
-                    {user.patient_id || `@${user.username}`}
-                  </p>
-                </div>
-
-                <button
-                  onClick={handleLogout}
-                  className="hidden sm:inline-flex items-center px-3 py-1.5 text-xs font-semibold rounded-lg text-clinical-danger hover:bg-rose-50 border border-transparent hover:border-rose-200 transition cursor-pointer"
-                >
-                  {t('signOut')}
-                </button>
-
-                <button
-                  onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                  aria-label="Toggle navigation menu"
-                  className="lg:hidden p-2 rounded-lg text-muted hover:text-ink hover:bg-surface border border-hairline transition cursor-pointer"
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    {mobileMenuOpen ? (
-                      <>
-                        <line x1="18" y1="6" x2="6" y2="18" />
-                        <line x1="6" y1="6" x2="18" y2="18" />
-                      </>
-                    ) : (
-                      <>
-                        <line x1="3" y1="12" x2="21" y2="12" />
-                        <line x1="3" y1="6" x2="21" y2="6" />
-                        <line x1="3" y1="18" x2="21" y2="18" />
-                      </>
-                    )}
-                  </svg>
-                </button>
-              </>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Link to="/login" className="px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface rounded-lg transition">
-                  {t('signIn')}
-                </Link>
-                <Link to="/register" className="px-3.5 py-1.5 text-xs font-semibold text-white bg-cobalt hover:bg-cobalt-hover rounded-lg transition">
-                  {t('register')}
-                </Link>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {mobileMenuOpen && user && (
-        <div className="lg:hidden border-t border-hairline bg-white px-4 pt-3 pb-5 space-y-3">
-          <div className="flex items-center justify-between p-3 bg-surface rounded-xl border border-hairline">
-            <div>
-              <p className="text-xs font-semibold text-ink">
-                {user.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user.username}
-              </p>
-              <p className="text-[11px] text-muted font-mono">
-                {user.patient_id || `@${user.username}`}
-              </p>
-            </div>
-            <span className={`font-mono text-[10px] px-2.5 py-1 rounded-md font-semibold border ${getRoleBadge(user.role)}`}>
-              {getRoleLabel(user.role)}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {navLinks.map((link) => (
+          <nav className="hidden items-center gap-0.5 xl:flex" aria-label="Sections">
+            {links.map((link) => (
               <Link
                 key={link.path}
                 to={link.path}
-                onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center px-3 py-2.5 rounded-lg text-xs font-semibold transition ${
-                  isCurrent(link.path) ? 'bg-cobalt text-white' : 'text-ink hover:bg-surface'
+                aria-current={isCurrent(link.path) ? 'page' : undefined}
+                className={`flex h-8 items-center rounded-md px-3 text-sm transition-colors cursor-pointer ${
+                  isCurrent(link.path)
+                    ? 'bg-cobalt-tint font-medium text-cobalt'
+                    : 'text-muted hover:bg-raised hover:text-ink'
                 }`}
               >
-                {link.name}
+                {link.label}
               </Link>
             ))}
+          </nav>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-3">
+          <LanguageSwitcher className="hidden sm:inline-flex" />
+
+          <div className="hidden text-right leading-tight md:block">
+            <p className="text-sm font-medium text-ink">{fullName}</p>
+            <p className="text-xs text-faint">{roleLine}</p>
           </div>
 
-          <div className="pt-3 border-t border-hairline">
-            <button
-              onClick={handleLogout}
-              className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold text-clinical-danger bg-rose-50 hover:bg-rose-100 border border-rose-200 transition cursor-pointer"
-            >
+          <button type="button" onClick={handleLogout} className="btn btn-quiet btn-sm hidden sm:inline-flex">
+            {t('signOut')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen(!menuOpen)}
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={menuOpen}
+            className="btn btn-secondary btn-sm w-8 justify-center p-0 xl:hidden"
+          >
+            {menuOpen ? <X size={16} strokeWidth={1.5} /> : <Menu size={16} strokeWidth={1.5} />}
+          </button>
+        </div>
+      </div>
+
+      {menuOpen && (
+        <div className="border-t border-hairline bg-card xl:hidden">
+          <nav className="page flex flex-col gap-0.5 py-3" aria-label="Sections">
+            {links.map((link) => {
+              const Icon = link.icon;
+              return (
+                <Link
+                  key={link.path}
+                  to={link.path}
+                  onClick={() => setMenuOpen(false)}
+                  aria-current={isCurrent(link.path) ? 'page' : undefined}
+                  className={`flex h-10 items-center gap-3 rounded-lg px-3 text-sm cursor-pointer ${
+                    isCurrent(link.path) ? 'bg-cobalt-tint font-medium text-cobalt' : 'text-ink hover:bg-raised'
+                  }`}
+                >
+                  <Icon size={16} strokeWidth={1.5} />
+                  {link.label}
+                </Link>
+              );
+            })}
+
+            <div className="mt-2 flex items-center border-t border-hairline pt-3 sm:hidden">
+              <LanguageSwitcher />
+            </div>
+
+            <button type="button" onClick={handleLogout} className="btn btn-secondary mt-2 w-full">
               {t('signOut')}
             </button>
-          </div>
+          </nav>
         </div>
       )}
     </header>

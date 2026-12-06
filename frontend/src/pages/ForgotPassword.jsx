@@ -1,14 +1,18 @@
 /**
  * src/pages/ForgotPassword.jsx
  * ----------------------------
- * Editorial Clinical Password Reset Request Page.
+ * Ask for a password reset link by email.
  */
 
 import React, { useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import authService from '../services/authService';
+import { apiErrorMessage } from '../services/api';
 import { BrandLogo } from '../components/common/Navbar';
+import LanguageSwitcher from '../components/common/LanguageSwitcher';
+import PageTitle from '../components/common/PageTitle';
 
 const ForgotPassword = () => {
   const { user, isAuthenticated, getDashboardPath } = useAuth();
@@ -17,7 +21,8 @@ const ForgotPassword = () => {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [devPreview, setDevPreview] = useState(null);
+  // Sent instead of an email where no mail service is configured
+  const [resetPreview, setResetPreview] = useState(null);
 
   if (isAuthenticated && user) {
     return <Navigate to={getDashboardPath(user.role)} replace />;
@@ -27,82 +32,87 @@ const ForgotPassword = () => {
     e.preventDefault();
     setError('');
     setMessage('');
+    setLoading(true);
     try {
-      setLoading(true);
       const res = await authService.requestPasswordReset(email.trim());
-      setMessage(res.message);
-      if (res.dev_preview) setDevPreview(res.dev_preview);
+      setMessage(res.message || 'If that email is registered, a reset link is on its way.');
+      if (res.dev_preview) setResetPreview(res.dev_preview);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to process password reset right now.');
+      setError(apiErrorMessage(err, 'Could not send the reset link. Try again.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-surface flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md space-y-6">
-        <div className="flex justify-center">
-          <BrandLogo size="lg" />
-        </div>
+    <div className="flex min-h-screen flex-col bg-card px-6 py-6 sm:px-12">
+      <PageTitle title="Reset your password" />
 
-        <div className="editorial-card p-7 sm:p-8 space-y-5">
-          <div className="space-y-1">
-            <p className="editorial-eyebrow">Account Recovery</p>
-            <h1 className="font-display text-xl font-bold text-ink">Reset Your Password</h1>
-            <p className="text-xs text-muted leading-relaxed">
-              Enter your registered email address and we will send password reset instructions.
-            </p>
-          </div>
+      <div className="flex items-center justify-between gap-3">
+        <Link to="/" aria-label="SmartCare Hospital home" className="self-start">
+          <BrandLogo />
+        </Link>
+        <LanguageSwitcher />
+      </div>
 
-          {message && (
-            <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-clinical-success space-y-2">
-              <p className="font-semibold">{message}</p>
-              {devPreview && (
+      <main className="mx-auto my-auto w-full max-w-[400px] py-10">
+        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">Reset your password</h1>
+        <p className="mt-1 text-sm text-muted">
+          Enter the email you registered with, and we will send a link to set a new password.
+        </p>
+
+        {message ? (
+          <div role="status" className="mt-5 space-y-3 rounded-lg bg-success-tint px-4 py-3 text-sm leading-5 text-ink">
+            <p>{message}</p>
+            {resetPreview && (
+              <p>
+                No email leaves this demo.{' '}
                 <Link
-                  to={`/reset-password/${devPreview.uid}/${devPreview.token}`}
-                  className="inline-block font-bold text-cobalt underline"
+                  to={`/reset-password/${resetPreview.uid}/${resetPreview.token}`}
+                  className="font-medium text-cobalt hover:underline"
                 >
-                  Open Dev Mode Reset Link →
+                  Open the reset link
                 </Link>
-              )}
-            </div>
-          )}
+              </p>
+            )}
+          </div>
+        ) : (
+          <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
+            {error && (
+              <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sm leading-[18px] text-danger">
+                {error}
+              </div>
+            )}
 
-          {error && (
-            <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-clinical-danger font-medium">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">Email Address</label>
+              <label htmlFor="email" className="label">
+                Email
+              </label>
               <input
+                id="email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="editorial-input"
+                className="input"
               />
             </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full editorial-btn-primary py-2.5 text-sm"
-            >
-              {loading ? 'Sending Reset Email...' : 'Send Password Reset Link'}
+
+            <button type="submit" disabled={loading} className="btn btn-primary btn-lg w-full">
+              {loading ? 'Sending…' : 'Send reset link'}
             </button>
           </form>
+        )}
 
-          <div className="pt-3 border-t border-hairline text-center text-xs">
-            <Link to="/login" className="text-cobalt font-semibold hover:underline">
-              ← Back to Sign In
-            </Link>
-          </div>
-        </div>
-      </div>
+        <p className="mt-6 text-center text-sm text-muted">
+          <Link to="/login" className="inline-flex items-center gap-1.5 font-medium text-cobalt hover:underline">
+            <ArrowLeft size={16} strokeWidth={1.5} />
+            Back to sign in
+          </Link>
+        </p>
+      </main>
     </div>
   );
 };
