@@ -112,31 +112,47 @@ const PatientDashboard = () => {
   const quickLinks = [
     {
       icon: CalendarClock,
-      title: 'Book a token or slot',
-      text: 'Same-day queue tokens and advance slots up to 30 days ahead.',
+      title: t('portalQuickBookTitle'),
+      text: t('portalQuickBookText'),
       path: '/patient/book-token',
     },
-    { icon: FileText, title: t('medicalRecordsTitle'), text: 'Prescriptions, visit notes and lab reports.', path: '/records' },
-    { icon: Receipt, title: t('billingTitle'), text: 'Invoices, payments and PDF receipts.', path: '/billing' },
-    { icon: Stethoscope, title: 'Doctors', text: 'Rooms, fees and ratings for each specialist.', path: '/patient/doctors' },
-    { icon: Droplets, title: 'Request blood', text: 'Ask the blood bank for units, urgent or planned.', path: '/bloodbank/requests' },
+    { icon: FileText, title: t('portalQuickRecordsTitle'), text: t('portalQuickRecordsText'), path: '/records' },
+    { icon: Receipt, title: t('portalQuickBillingTitle'), text: t('portalQuickBillingText'), path: '/billing' },
+    { icon: Stethoscope, title: t('portalQuickDoctorsTitle'), text: t('portalQuickDoctorsText'), path: '/patient/doctors' },
+    { icon: Droplets, title: t('portalQuickBloodTitle'), text: t('portalQuickBloodText'), path: '/bloodbank/requests' },
   ];
 
   const called = activeToken && (activeToken.status === 'called' || activeToken.status === 'in_progress');
   const ahead = Number(activeToken?.tokens_ahead ?? 0);
-  const statusLabel = TOKEN_STATUS[activeToken?.status] || 'Active';
+  const statusKey =
+    activeToken?.status === 'called'
+      ? 'portalStatusCalled'
+      : activeToken?.status === 'in_progress'
+        ? 'portalStatusInProgress'
+        : activeToken?.status === 'waiting'
+          ? 'portalStatusWaiting'
+          : null;
+  const statusLabel = statusKey ? t(statusKey) : TOKEN_STATUS[activeToken?.status] || 'Active';
   const priority = PRIORITY_BADGE[activeToken?.priority];
+  const priorityLabel =
+    activeToken?.priority === 'emergency'
+      ? t('portalPriorityEmergency')
+      : activeToken?.priority === 'senior_citizen'
+        ? t('portalPrioritySenior')
+        : priority
+          ? priority[0]
+          : t('portalPriorityNormal');
 
   return (
     <div className="page py-8 space-y-6">
       <div className="page-header">
         <div>
           <h1 className="page-title">{t('patientPortal')}</h1>
-          <p className="page-desc">Your queue position, records and bills in one place.</p>
+          <p className="page-desc">{t('portalDesc')}</p>
         </div>
         <div className="page-actions">
           <button type="button" onClick={() => navigate('/patient/journey')} className="btn btn-secondary">
-            Care journey
+            {t('portalCareJourney')}
           </button>
           <button type="button" onClick={() => navigate('/patient/book-token')} className="btn btn-primary">
             {t('navBookToken')}
@@ -150,7 +166,7 @@ const PatientDashboard = () => {
             <PageLoader label="Loading your token" />
           ) : activeToken ? (
             <section>
-              <h2 className="text-sm font-semibold text-ink">Your current token</h2>
+              <h2 className="text-sm font-semibold text-ink">{t('portalCurrentToken')}</h2>
               <TokenTicket
                 className="mt-3 w-full max-w-[460px]"
                 tokenCode={activeToken.token_code}
@@ -166,11 +182,21 @@ const PatientDashboard = () => {
                 }
                 qrValue={`SMARTCARE|TOKEN:${activeToken.token_code}|PATIENT:${patientCode}|ROOM:${activeToken.room_number || 'OPD'}|DATE:${activeToken.appointment_date || ''}`}
                 facts={[
-                  { label: 'Position', value: called ? 'Being called' : ahead === 0 ? 'You are next' : `${ahead} ahead` },
-                  { label: 'Est. wait', value: called ? 'Now' : `~${activeToken.estimated_wait_minutes ?? ahead * 10} min` },
                   {
-                    label: 'Priority',
-                    value: priority ? priority[0] : 'Normal',
+                    label: t('queuePosition'),
+                    value: called
+                      ? t('portalPositionBeingCalled')
+                      : ahead === 0
+                        ? t('portalPositionYouAreNext')
+                        : t('portalPositionAhead', { n: ahead }),
+                  },
+                  {
+                    label: t('estimatedWait'),
+                    value: called ? t('portalEstWaitNow') : t('portalEstWaitMins', { n: activeToken.estimated_wait_minutes ?? ahead * 10 }),
+                  },
+                  {
+                    label: t('priorityLabel'),
+                    value: priorityLabel,
                   },
                 ]}
               />
@@ -178,13 +204,13 @@ const PatientDashboard = () => {
                 <button type="button" onClick={() => navigate('/patient/tokens')} className="btn btn-secondary">
                   {t('navMyPasses')}
                 </button>
-                <span className="text-xs text-faint">Position refreshes every 5 seconds.</span>
+                <span className="text-xs text-faint">{t('portalPositionRefreshes')}</span>
               </div>
             </section>
           ) : (
             <div className="card p-6">
-              <h2 className="text-base font-semibold text-ink">You have no active token</h2>
-              <p className="mt-1 text-sm text-muted">Book a same-day token or an advance slot when you are ready.</p>
+              <h2 className="text-base font-semibold text-ink">{t('portalNoActiveTokenTitle')}</h2>
+              <p className="mt-1 text-sm text-muted">{t('portalNoActiveTokenText')}</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <button type="button" onClick={() => navigate('/patient/book-token')} className="btn btn-primary">
                   {t('navBookToken')}
@@ -198,7 +224,7 @@ const PatientDashboard = () => {
 
           <div className="card overflow-hidden">
             <div className="card-header">
-              <h2 className="card-title">Shortcuts</h2>
+              <h2 className="card-title">{t('portalShortcuts')}</h2>
             </div>
             <ul className="divide-y divide-hairline">
               {quickLinks.map(({ icon: Icon, title, text, path }) => (
@@ -226,19 +252,19 @@ const PatientDashboard = () => {
         <aside className="space-y-6">
           <div className="card overflow-hidden">
             <div className="card-header">
-              <h2 className="card-title">Your details</h2>
+              <h2 className="card-title">{t('portalDetailsTitle')}</h2>
               <span className="font-mono text-xs text-faint">{patientCode}</span>
             </div>
             <dl className="divide-y divide-hairline">
-              <DetailRow label="Blood group" value={profile?.blood_group || user?.blood_group || 'Not recorded'} />
-              <DetailRow label="Gender" value={GENDER_LABEL[profile?.gender] || 'Not recorded'} />
-              <DetailRow label="Mobile" value={user?.phone || 'Not recorded'} />
+              <DetailRow label={t('portalFieldBloodGroup')} value={profile?.blood_group || user?.blood_group || 'Not recorded'} />
+              <DetailRow label={t('portalFieldGender')} value={GENDER_LABEL[profile?.gender] || 'Not recorded'} />
+              <DetailRow label={t('portalFieldMobile')} value={user?.phone || 'Not recorded'} />
             </dl>
           </div>
 
           <div className="card overflow-hidden">
             <div className="card-header">
-              <h2 className="card-title">Queue alerts</h2>
+              <h2 className="card-title">{t('portalAlertsTitle')}</h2>
               {unreadCount > 0 && (
                 <button
                   type="button"
@@ -246,7 +272,7 @@ const PatientDashboard = () => {
                   disabled={notifLoading}
                   className="cursor-pointer text-xs font-medium text-cobalt hover:underline disabled:opacity-50"
                 >
-                  Mark all read
+                  {t('portalMarkAllRead')}
                 </button>
               )}
             </div>
@@ -270,7 +296,7 @@ const PatientDashboard = () => {
                           disabled={notifLoading}
                           className="mt-1 cursor-pointer text-xs font-medium text-cobalt hover:underline disabled:opacity-50"
                         >
-                          Mark as read
+                          {t('portalMarkAsRead')}
                         </button>
                       )}
                     </li>

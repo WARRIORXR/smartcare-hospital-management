@@ -169,16 +169,13 @@ const BedManagementDashboard = () => {
   });
 
   // Fetch live overview & active admissions
-  const fetchOverview = useCallback(async (isSilent = false) => {
-    if (!isSilent) setLoading(true);
-    else setRefreshing(true);
-    setError(null);
-
+  const fetchOverview = useCallback(async () => {
     try {
       const [overviewData, admissionsData] = await Promise.all([
         bedService.getOverview(),
         bedService.getActiveAdmissions().catch(() => []),
       ]);
+      setError(null);
       setSummary(overviewData.summary || {});
       setWards(overviewData.wards || []);
       setActiveAdmissions(admissionsData || []);
@@ -192,12 +189,18 @@ const BedManagementDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorizedBedStaff) return;
-    fetchOverview();
+    if (!isAuthorizedBedStaff) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) fetchOverview();
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthorizedBedStaff, fetchOverview]);
 
   // Live sync every 5 seconds while auto-refresh is on and the tab is visible
-  usePolling(() => fetchOverview(true), 5000, isAuthorizedBedStaff && autoRefresh);
+  usePolling(fetchOverview, 5000, isAuthorizedBedStaff && autoRefresh);
 
   // Defensive Guard: Only Admin, Doctor, and Receptionist can manage beds
   if (authLoading) {
@@ -498,7 +501,7 @@ const BedManagementDashboard = () => {
         </div>
 
         <div className="page-actions">
-          <button type="button" onClick={() => fetchOverview(true)} disabled={refreshing} className="btn btn-quiet">
+          <button type="button" onClick={() => { setRefreshing(true); fetchOverview(); }} disabled={refreshing} className="btn btn-quiet">
             <RotateCw size={16} strokeWidth={1.5} className={refreshing ? 'animate-spin' : ''} />
             Refresh
           </button>
@@ -746,7 +749,7 @@ const BedManagementDashboard = () => {
             <div className="alert alert-danger">
               <p>
                 {error}{' '}
-                <button type="button" onClick={() => fetchOverview()} className="cursor-pointer font-medium text-cobalt hover:underline">
+                <button type="button" onClick={() => { setLoading(true); setError(null); fetchOverview(); }} className="cursor-pointer font-medium text-cobalt hover:underline">
                   Try again
                 </button>
               </p>
@@ -797,7 +800,7 @@ const BedManagementDashboard = () => {
                         <h2 className="text-sm font-semibold text-ink">{ward.name}</h2>
                         <span className="badge badge-neutral">{WARD_TYPE_LABELS[ward.ward_type] || ward.ward_type}</span>
                         <span className="text-xs text-faint">
-                          Floor {ward.floor_number} · {ward.total_beds} beds
+                          Floor {ward.floor_number} · {ward.total_beds_count ?? ward.total_beds} beds
                         </span>
                       </div>
                       <span className="text-[13px] text-muted">{counts.join(' · ')}</span>

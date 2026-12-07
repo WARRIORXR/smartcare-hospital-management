@@ -5,11 +5,14 @@ import { displayLabel, fetchInvoicesDetailed } from '../serializers';
 import {
   AppEnv,
   AuthUser,
+  fail,
   fullName,
   isAdminUser,
   isClinicalStaffUser,
   nowIso,
   parseIntId,
+  parseNonNegMoney,
+  parsePositiveInt,
   recordAuditLog,
   round2,
   todayIstDate,
@@ -69,8 +72,10 @@ billingRoutes.post('/invoices/generate', requireAuth, async (c) => {
   const tokenId = parseIntId(body.token_id as string);
   const admissionId = parseIntId(body.admission_id as string);
   let patientId = parseIntId(body.patient_id as string);
-  const discountAmount = Math.max(0, round2(Number(body.discount_amount ?? 0)));
-  const taxAmount = Math.max(0, round2(Number(body.tax_amount ?? 0)));
+  const discountAmount = parseNonNegMoney(body.discount_amount === undefined ? 0 : body.discount_amount);
+  if (discountAmount === null) return fail(c, 400, 'discount_amount must be a non-negative number.', 'discount_amount');
+  const taxAmount = parseNonNegMoney(body.tax_amount === undefined ? 0 : body.tax_amount);
+  if (taxAmount === null) return fail(c, 400, 'tax_amount must be a non-negative number.', 'tax_amount');
   const notes = String(body.notes || '');
   const extraItems = Array.isArray(body.extra_items) ? (body.extra_items as Array<Record<string, unknown>>) : [];
 
@@ -149,8 +154,10 @@ billingRoutes.post('/invoices/generate', requireAuth, async (c) => {
   for (const extra of extraItems) {
     const desc = String(extra.description || '').trim();
     if (!desc) continue;
-    const qty = Math.max(1, Number(extra.quantity ?? 1));
-    const unitPrice = Math.max(0, round2(Number(extra.unit_price ?? 0)));
+    const qty = parsePositiveInt(extra.quantity === undefined ? 1 : extra.quantity);
+    if (qty === null) return fail(c, 400, 'extra_items quantity must be a positive integer.', 'extra_items');
+    const unitPrice = parseNonNegMoney(extra.unit_price === undefined ? 0 : extra.unit_price);
+    if (unitPrice === null) return fail(c, 400, 'extra_items unit_price must be a non-negative number.', 'extra_items');
     itemsToInsert.push({
       description: desc.slice(0, 255),
       category: String(extra.category || 'other'),

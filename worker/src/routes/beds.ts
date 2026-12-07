@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { requireAuth } from '../auth';
 import { fetchAdmissionsDetailed, fetchBedsDetailed, fetchWardsWithBeds } from '../serializers';
 import { AppEnv, fail, fullName, isAdminUser, isClinicalStaffUser, nowIso, parseIntId, recordAuditLog } from '../utils';
@@ -22,11 +22,12 @@ bedsRoutes.get('/overview', requireAuth, async (c) => {
     general: { total: 0, available: 0, occupied: 0, cleaning: 0 },
     icu: { total: 0, available: 0, occupied: 0, cleaning: 0 },
     private: { total: 0, available: 0, occupied: 0, cleaning: 0 },
+    emergency: { total: 0, available: 0, occupied: 0, cleaning: 0 },
     other: { total: 0, available: 0, occupied: 0, cleaning: 0 },
   };
 
   for (const w of wards) {
-    const cat = ['general', 'icu', 'private'].includes(w.ward_type) ? w.ward_type : 'other';
+    const cat = ['general', 'icu', 'private', 'emergency'].includes(w.ward_type) ? w.ward_type : 'other';
     wardTypesSummary[cat].total += w.total_beds_count;
     wardTypesSummary[cat].available += w.available_beds_count;
     wardTypesSummary[cat].occupied += w.occupied_beds_count;
@@ -89,7 +90,7 @@ bedsRoutes.get('/wards/:pk', requireAuth, async (c) => {
   return c.json(ward);
 });
 
-bedsRoutes.put('/wards/:pk', requireAuth, async (c) => {
+async function updateWardHandler(c: Context<AppEnv>) {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   const existing = id ? await c.env.DB.prepare('SELECT * FROM wards WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
@@ -111,9 +112,10 @@ bedsRoutes.put('/wards/:pk', requireAuth, async (c) => {
 
   const [updated] = await fetchWardsWithBeds(c.env.DB, true, { id: id! });
   return c.json(updated);
-});
+}
 
-bedsRoutes.patch('/wards/:pk', requireAuth, async (c) => bedsRoutes.fetch(new Request(c.req.url, { method: 'PUT', headers: c.req.raw.headers, body: await c.req.raw.clone().text() }), c.env, c.executionCtx));
+bedsRoutes.put('/wards/:pk', requireAuth, updateWardHandler);
+bedsRoutes.patch('/wards/:pk', requireAuth, updateWardHandler);
 
 bedsRoutes.delete('/wards/:pk', requireAuth, async (c) => {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);
@@ -383,6 +385,7 @@ bedsRoutes.post('/', requireAuth, async (c) => {
   const items = Array.isArray(body) ? body : [body];
   const createdIds: number[] = [];
 
+  const affectedWards = new Set<number>();
   for (const item of items) {
     const obj = item as Record<string, unknown>;
     const wardId = parseIntId(obj.ward as string);
@@ -393,6 +396,10 @@ bedsRoutes.post('/', requireAuth, async (c) => {
       .bind(wardId, bedNumber, String(obj.status || 'available'), obj.has_oxygen === false ? 0 : 1, obj.has_ventilator ? 1 : 0, obj.has_monitor ? 1 : 0)
       .run();
     createdIds.push(Number(res.meta.last_row_id));
+    affectedWards.add(wardId);
+  }
+  for (const wId of affectedWards) {
+    await c.env.DB.prepare('UPDATE wards SET total_beds = (SELECT COUNT(*) FROM beds WHERE ward_id = ?) WHERE id = ?').bind(wId, wId).run();
   }
 
   const all = await fetchBedsDetailed(c.env.DB, true);
@@ -408,18 +415,24 @@ bedsRoutes.get('/:pk', requireAuth, async (c) => {
   return c.json(bed);
 });
 
-bedsRoutes.put('/:pk', requireAuth, async (c) => {
+async function updateBedHandler(c: Context<AppEnv>) {
   if (!isClinicalStaffUser(c.get('user')!)) return c.json({ detail: 'Not authorized.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   const existing = id ? await c.env.DB.prepare('SELECT * FROM beds WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
 
+  const validStatuses = ['available', 'occupied', 'cleaning', 'maintenance', 'reserved'];
+  const nextStatus = body.status !== undefined ? String(body.status) : String(existing.status);
+  if (!validStatuses.includes(nextStatus)) {
+    return fail(c, 400, `Invalid status '${nextStatus}'. Allowed: ${validStatuses.join(', ')}`, 'status');
+  }
+
   await c.env.DB
     .prepare('UPDATE beds SET bed_number = ?, status = ?, has_oxygen = ?, has_ventilator = ?, has_monitor = ?, updated_at = ? WHERE id = ?')
     .bind(
       body.bed_number !== undefined ? String(body.bed_number).trim().toUpperCase() : String(existing.bed_number),
-      body.status !== undefined ? String(body.status) : String(existing.status),
+      nextStatus,
       body.has_oxygen !== undefined ? (body.has_oxygen ? 1 : 0) : Number(existing.has_oxygen),
       body.has_ventilator !== undefined ? (body.has_ventilator ? 1 : 0) : Number(existing.has_ventilator),
       body.has_monitor !== undefined ? (body.has_monitor ? 1 : 0) : Number(existing.has_monitor),
@@ -429,15 +442,18 @@ bedsRoutes.put('/:pk', requireAuth, async (c) => {
     .run();
   const [updated] = await fetchBedsDetailed(c.env.DB, true, { id: id! });
   return c.json(updated);
-});
+}
 
-bedsRoutes.patch('/:pk', requireAuth, async (c) => bedsRoutes.fetch(new Request(c.req.url, { method: 'PUT', headers: c.req.raw.headers, body: await c.req.raw.clone().text() }), c.env, c.executionCtx));
+bedsRoutes.put('/:pk', requireAuth, updateBedHandler);
+bedsRoutes.patch('/:pk', requireAuth, updateBedHandler);
 
 bedsRoutes.delete('/:pk', requireAuth, async (c) => {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
-  const existing = id ? await c.env.DB.prepare('SELECT id FROM beds WHERE id = ?').bind(id).first() : null;
+  const existing = id ? await c.env.DB.prepare('SELECT id, ward_id FROM beds WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
+  const wId = Number(existing.ward_id);
   await c.env.DB.prepare('DELETE FROM beds WHERE id = ?').bind(id).run();
+  await c.env.DB.prepare('UPDATE wards SET total_beds = (SELECT COUNT(*) FROM beds WHERE ward_id = ?) WHERE id = ?').bind(wId, wId).run();
   return c.body(null, 204);
 });

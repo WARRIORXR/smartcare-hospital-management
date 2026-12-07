@@ -201,5 +201,6 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   }
   c.set('user', user);
   c.set('jti', claims.jti);
+  c.set('exp', claims.exp);
   await next();
 };

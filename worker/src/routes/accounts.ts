@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import {
   blacklistToken,
   hashPassword,
@@ -27,6 +27,7 @@ import {
   addDaysDateStr,
   formatShortWeekday,
   fullName,
+  getClientIp,
   isAdminUser,
   isAnyStaffUser,
   isClinicalStaffUser,
@@ -281,6 +282,23 @@ accountsRoutes.post('/login', async (c) => {
     return c.json({ detail: 'Must include "username" and "password".' }, 400);
   }
 
+  const clientIp = getClientIp(c).slice(0, 64);
+  const windowCutoff = new Date((unixNow() - 900) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const [acctFails, ipFails] = await Promise.all([
+    c.env.DB
+      .prepare(`SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = 'LOGIN_FAILED' AND LOWER(actor_username) = LOWER(?) AND created_at >= ?`)
+      .bind(username, windowCutoff)
+      .first<{ cnt: number }>(),
+    c.env.DB
+      .prepare(`SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = 'LOGIN_FAILED' AND ip_address = ? AND created_at >= ?`)
+      .bind(clientIp, windowCutoff)
+      .first<{ cnt: number }>(),
+  ]);
+  if (Number(acctFails?.cnt || 0) >= 5 || Number(ipFails?.cnt || 0) >= 25) {
+    c.header('Retry-After', '900');
+    return c.json({ detail: 'Too many failed sign-in attempts. Wait a few minutes and try again.' }, 429);
+  }
+
   const userRow = await c.env.DB
     .prepare('SELECT id, password_hash, role, is_staff, is_active FROM users WHERE username = ?')
     .bind(username)
@@ -352,6 +370,11 @@ accountsRoutes.post('/refresh', async (c) => {
 });
 
 accountsRoutes.post('/logout', requireAuth, async (c) => {
+  const accessJti = c.get('jti');
+  const accessExp = c.get('exp');
+  if (accessJti) {
+    await blacklistToken(c.env.DB, accessJti, accessExp || unixNow() + 900);
+  }
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const refreshStr = String(body.refresh || '').trim();
   if (refreshStr) {
@@ -468,7 +491,7 @@ accountsRoutes.post('/password-reset', async (c) => {
       details: 'Password reset token generated.',
     });
 
-    if (c.env.DEMO_MODE === 'true') {
+    if (c.env.DEMO_MODE === 'true' && String(userRow.role) === 'patient') {
       devPreview = { uid, token };
     }
   }
@@ -613,12 +636,18 @@ accountsRoutes.post('/staff', requireAuth, async (c) => {
   const email = String(body.email || '').trim();
   const password = String(body.password || '');
   const role = String(body.role || '').trim();
+  const VALID_STAFF_ROLES = new Set(['reception', 'bloodbank_staff', 'doctor', 'admin', 'patient']);
   if (!username || !password || !role) return c.json({ detail: 'username, password, and role are required.' }, 400);
+  if (!VALID_STAFF_ROLES.has(role)) return fail(c, 400, `Invalid role '${role}'.`, 'role');
 
-  const pwErrors = validatePasswordComplexity(password, { username, email });
+  const effectiveEmail = email || `${username}@smartcare.hospital`;
+  const pwErrors = validatePasswordComplexity(password, { username, email: effectiveEmail });
   if (pwErrors.length > 0) return c.json({ password: pwErrors }, 400);
 
-  const dup = await c.env.DB.prepare('SELECT id FROM users WHERE username = ? OR LOWER(email) = LOWER(?)').bind(username, email).first();
+  const dup = await c.env.DB
+    .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)')
+    .bind(username, effectiveEmail)
+    .first();
   if (dup) return c.json({ detail: 'Username or email already exists.' }, 400);
 
   const pwHash = await hashPassword(password);
@@ -982,7 +1011,7 @@ accountsRoutes.get('/departments/:pk', requireAuth, async (c) => {
   return c.json(dept);
 });
 
-accountsRoutes.put('/departments/:pk', requireAuth, async (c) => {
+const updateDepartmentHandler = async (c: Context<AppEnv>) => {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   if (!id) return c.json({ detail: 'Not found.' }, 404);
@@ -1002,9 +1031,10 @@ accountsRoutes.put('/departments/:pk', requireAuth, async (c) => {
 
   const updated = (await fetchDepartmentsList(c.env.DB, true)).find((d) => d.id === id);
   return c.json(updated);
-});
+};
 
-accountsRoutes.patch('/departments/:pk', requireAuth, async (c) => accountsRoutes.fetch(new Request(c.req.url, { method: 'PUT', headers: c.req.raw.headers, body: await c.req.raw.clone().text() }), c.env, c.executionCtx));
+accountsRoutes.put('/departments/:pk', requireAuth, updateDepartmentHandler);
+accountsRoutes.patch('/departments/:pk', requireAuth, updateDepartmentHandler);
 
 accountsRoutes.delete('/departments/:pk', requireAuth, async (c) => {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);

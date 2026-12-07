@@ -65,8 +65,14 @@ const ReceptionDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorizedReception) return;
-    loadData(false);
+    if (!isAuthorizedReception) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData(false);
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthorizedReception, loadData]);
 
   // Today's queue every 5 seconds, while the tab is visible

@@ -5,7 +5,7 @@
  * and live queue position, past visits beside it, and visit ratings.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { Maximize2, Printer, Star, X } from 'lucide-react';
@@ -91,25 +91,34 @@ const MyTokens = () => {
   const [ratingVal, setRatingVal] = useState(5);
   const [ratingComment, setRatingComment] = useState('');
 
-  const showAlert = (type, message) => showToast(message, type);
+  const showAlert = useCallback((type, message) => showToast(message, type), [showToast]);
 
   // Only the first load reports a failure; a failed background refresh stays quiet
-  const loadData = async (notify = false) => {
-    try {
-      const tokenData = await opdService.getMyTokens();
-      setTokens(Array.isArray(tokenData) ? tokenData : tokenData?.results || []);
-    } catch (err) {
-      console.error('Failed to load patient tokens', err);
-      if (notify) showAlert('error', 'Could not load your tokens. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadData = useCallback(
+    async (notify = false) => {
+      try {
+        const tokenData = await opdService.getMyTokens();
+        setTokens(Array.isArray(tokenData) ? tokenData : tokenData?.results || []);
+      } catch (err) {
+        console.error('Failed to load patient tokens', err);
+        if (notify) showAlert('error', 'Could not load your tokens. Please try again.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [showAlert]
+  );
 
   useEffect(() => {
-    if (!isPatient) return;
-    loadData(true);
-  }, [isPatient]);
+    if (!isPatient) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isPatient, loadData]);
 
   // Queue positions every 5 seconds, while the tab is visible
   usePolling(loadData, 5000, isPatient);

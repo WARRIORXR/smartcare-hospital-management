@@ -27,6 +27,7 @@ export type AppEnv = {
   Variables: {
     user?: AuthUser;
     jti?: string;
+    exp?: number;
   };
 };
 
@@ -103,6 +104,28 @@ export function parseIntId(raw: string | number | undefined | null): number | nu
   if (raw === undefined || raw === null || raw === '') return null;
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export function isValidYmd(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+export function parsePositiveInt(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}
+
+export function parseNonNegInt(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+export function parseNonNegMoney(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? round2(n) : null;
 }
 
 export function isAdminUser(user: AuthUser): boolean {

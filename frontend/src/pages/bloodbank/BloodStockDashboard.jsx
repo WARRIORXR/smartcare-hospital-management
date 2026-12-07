@@ -90,13 +90,10 @@ const BloodStockDashboard = () => {
   };
 
   // Fetch Live Stock
-  const fetchStock = useCallback(async (isSilent = false) => {
-    if (!isSilent) setLoading(true);
-    else setRefreshing(true);
-    setError(null);
-
+  const fetchStock = useCallback(async () => {
     try {
       const data = await bloodBankService.getLiveStock();
+      setError(null);
       setStockList(data.stock || []);
       setSummary(data.summary || {});
 
@@ -112,12 +109,18 @@ const BloodStockDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorizedBloodStaff) return;
-    fetchStock();
+    if (!isAuthorizedBloodStaff) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) fetchStock();
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthorizedBloodStaff, fetchStock]);
 
   // Live sync every 5 seconds while auto-refresh is on and the tab is visible
-  usePolling(() => fetchStock(true), 5000, isAuthorizedBloodStaff && autoRefresh);
+  usePolling(fetchStock, 5000, isAuthorizedBloodStaff && autoRefresh);
 
   // Defensive Guard: Only Admin, Doctor, and Blood Bank Staff can access inventory dashboard
   if (authLoading) {
@@ -201,7 +204,10 @@ const BloodStockDashboard = () => {
           </Link>
           <button
             type="button"
-            onClick={() => fetchStock(true)}
+            onClick={() => {
+              setRefreshing(true);
+              fetchStock();
+            }}
             disabled={refreshing}
             className="btn btn-quiet"
           >
@@ -318,7 +324,7 @@ const BloodStockDashboard = () => {
       ) : error ? (
         <div className="card p-6 text-center">
           <p className="text-sm text-ink">{error}</p>
-          <button type="button" onClick={() => fetchStock()} className="btn btn-secondary mt-4">
+          <button type="button" onClick={() => { setLoading(true); setError(null); fetchStock(); }} className="btn btn-secondary mt-4">
             Try again
           </button>
         </div>
@@ -529,7 +535,7 @@ const BloodStockDashboard = () => {
             <input
               id="stock-units"
               type="number"
-              min="1"
+              min={updateForm.action === 'set' ? 0 : 1}
               required
               value={updateForm.units}
               onChange={(e) => setUpdateForm({ ...updateForm, units: e.target.value })}

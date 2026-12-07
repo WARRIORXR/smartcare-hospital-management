@@ -22,30 +22,31 @@ const PatientJourneyModal = ({ isOpen, onClose, patientId, initialData = null })
   const [downloadingKey, setDownloadingKey] = useState(null);
 
   useEffect(() => {
-    if (!isOpen || !patientId) return;
+    if (!isOpen || !patientId || initialData) return undefined;
 
-    if (initialData) {
-      setJourneyData(initialData);
-      setLoading(false);
-      return;
-    }
-
-    const fetchJourney = async () => {
+    let active = true;
+    Promise.resolve().then(async () => {
+      if (!active) return;
       try {
         setLoading(true);
         setError(null);
         const data = await hospitalService.getPatientJourney(patientId);
-        setJourneyData(data);
+        if (active) setJourneyData(data);
       } catch (err) {
         console.error('Failed to load patient journey', err);
-        setError('Could not load the care journey. Try again.');
+        if (active) setError('Could not load the care journey. Try again.');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
-    };
+    });
 
-    fetchJourney();
+    return () => {
+      active = false;
+    };
   }, [isOpen, patientId, initialData]);
+
+  const effectiveJourneyData = initialData ?? journeyData;
+  const effectiveLoading = initialData ? false : loading;
 
   const handleDownloadLabReport = async (record) => {
     try {
@@ -69,8 +70,8 @@ const PatientJourneyModal = ({ isOpen, onClose, patientId, initialData = null })
     }
   };
 
-  const patient = journeyData?.patient;
-  const summary = journeyData?.journey_summary;
+  const patient = effectiveJourneyData?.patient;
+  const summary = effectiveJourneyData?.journey_summary;
   const about = [
     patient?.patient_code,
     patient?.blood_group ? `${patient.blood_group} blood group` : null,
@@ -79,15 +80,15 @@ const PatientJourneyModal = ({ isOpen, onClose, patientId, initialData = null })
 
   return (
     <Modal open={isOpen} onClose={onClose} size="lg" title={patient?.name || 'Care journey'} subtitle={about.join(' · ') || null}>
-      {loading && <PageLoader label="Loading the care journey" />}
-      {!loading && error && (
+      {effectiveLoading && <PageLoader label="Loading the care journey" />}
+      {!effectiveLoading && error && (
         <p role="alert" className="alert alert-danger">
           {error}
         </p>
       )}
-      {!loading && !error && (
+      {!effectiveLoading && !error && (
         <CareTimeline
-          journey={journeyData}
+          journey={effectiveJourneyData}
           downloadingKey={downloadingKey}
           onDownloadReport={handleDownloadLabReport}
           onDownloadInvoice={handleDownloadInvoice}

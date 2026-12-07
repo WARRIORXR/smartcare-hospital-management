@@ -15,8 +15,10 @@ import {
   fullName,
   isAdminUser,
   isAnyStaffUser,
+  isValidYmd,
   nowIso,
   parseIntId,
+  parsePositiveInt,
   recordAuditLog,
   todayIstDate,
   fail,
@@ -65,7 +67,9 @@ bloodBankRoutes.post('/stock/update', requireAuth, async (c) => {
   if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return fail(c, 400, 'Invalid blood group.', 'blood_group');
   if (!Number.isInteger(units) || units < 0) return fail(c, 400, 'Units must be a non-negative integer.', 'units');
   if (!['set', 'add', 'deduct'].includes(action)) return fail(c, 400, 'Invalid action.', 'action');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) return fail(c, 400, 'Valid expiry_date (YYYY-MM-DD) is required.', 'expiry_date');
+  if (!isValidYmd(expiryDate) || Number.isNaN(Date.parse(`${expiryDate}T00:00:00Z`))) {
+    return fail(c, 400, 'Valid expiry_date (YYYY-MM-DD) is required.', 'expiry_date');
+  }
 
   let stock = await c.env.DB.prepare('SELECT * FROM blood_stock WHERE blood_group = ?').bind(bloodGroup).first<Record<string, unknown>>();
   if (!stock) {
@@ -88,10 +92,22 @@ bloodBankRoutes.post('/stock/update', requireAuth, async (c) => {
   }
 
   const ts = nowIso();
-  await c.env.DB
-    .prepare('UPDATE blood_stock SET units_available = ?, expiry_date = ?, last_updated = ? WHERE blood_group = ?')
-    .bind(nextUnits, expiryDate, ts, bloodGroup)
-    .run();
+  if (action === 'deduct') {
+    const upd = await c.env.DB
+      .prepare('UPDATE blood_stock SET units_available = units_available - ?, expiry_date = ?, last_updated = ? WHERE blood_group = ? AND units_available >= ?')
+      .bind(units, expiryDate, ts, bloodGroup, units)
+      .run();
+    if (!upd.meta.changes) {
+      const latest = await c.env.DB.prepare('SELECT units_available FROM blood_stock WHERE blood_group = ?').bind(bloodGroup).first<Record<string, unknown>>();
+      const availNow = Number(latest?.units_available ?? 0);
+      return fail(c, 400, `Cannot deduct ${units} units. Only ${availNow} units of ${bloodGroup} are available in stock.`);
+    }
+  } else {
+    await c.env.DB
+      .prepare('UPDATE blood_stock SET units_available = ?, expiry_date = ?, last_updated = ? WHERE blood_group = ?')
+      .bind(nextUnits, expiryDate, ts, bloodGroup)
+      .run();
+  }
 
   if ((action === 'add' || action === 'set') && units > 0) {
     const stamp = ts.replace(/[^0-9]/g, '').slice(0, 14);
@@ -155,10 +171,14 @@ bloodBankRoutes.post('/batches', requireAuth, async (c) => {
   if (!canManageBloodBank(user)) return c.json({ detail: 'Not authorized.' }, 403);
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const bloodGroup = String(body.blood_group || '').trim();
-  const units = Number(body.units ?? 1);
+  const units = parsePositiveInt(body.units === undefined ? 1 : body.units);
   const batchNumber = String(body.batch_number || `BB-${Date.now()}`).trim();
   const expiryDate = String(body.expiry_date || addDaysDateStr(todayIstDate(), 35)).trim();
   if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return fail(c, 400, 'Invalid blood group.', 'blood_group');
+  if (units === null) return fail(c, 400, 'Units must be a positive integer.', 'units');
+  if (!isValidYmd(expiryDate) || Number.isNaN(Date.parse(`${expiryDate}T00:00:00Z`))) {
+    return fail(c, 400, 'Valid expiry_date (YYYY-MM-DD) is required.', 'expiry_date');
+  }
 
   const res = await c.env.DB
     .prepare(
@@ -331,12 +351,13 @@ bloodBankRoutes.post('/requests', requireAuth, async (c) => {
   const user = c.get('user')!;
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const bloodGroup = String(body.blood_group || '').trim();
-  const unitsReq = Math.max(1, Number(body.units_required ?? 1));
+  const unitsReq = parsePositiveInt(body.units_required === undefined ? 1 : body.units_required);
   const priority = ['normal', 'urgent', 'emergency'].includes(String(body.priority || 'normal')) ? String(body.priority || 'normal') : 'normal';
   const purpose = String(body.purpose || 'other');
   let patientName = String(body.patient_name || '').trim();
 
   if (!ALL_BLOOD_GROUPS.includes(bloodGroup)) return fail(c, 400, 'Invalid blood group.', 'blood_group');
+  if (unitsReq === null) return fail(c, 400, 'units_required must be a positive integer.', 'units_required');
 
   let patientId: number | null = parseIntId((body.patient_id ?? body.patient) as string);
   const staffCaller = isAnyStaffUser(user);
@@ -457,22 +478,32 @@ bloodBankRoutes.patch('/requests/:pk/status', requireAuth, async (c) => {
   const ts = nowIso();
 
   if (newStatus === 'fulfilled') {
-    const stock = await c.env.DB.prepare('SELECT units_available FROM blood_stock WHERE blood_group = ?').bind(bg).first<Record<string, unknown>>();
-    const avail = Number(stock?.units_available || 0);
-    if (!stock || avail < reqUnits) {
+    const upd = await c.env.DB
+      .prepare('UPDATE blood_stock SET units_available = units_available - ?, last_updated = ? WHERE blood_group = ? AND units_available >= ?')
+      .bind(reqUnits, ts, bg, reqUnits)
+      .run();
+    if (!upd.meta.changes) {
       return fail(c, 400, `Insufficient ${bg} blood units in stock to fulfill this request.`);
     }
-    await c.env.DB.prepare('UPDATE blood_stock SET units_available = units_available - ?, last_updated = ? WHERE blood_group = ?').bind(reqUnits, ts, bg).run();
     provided = reqUnits;
   }
 
-  await c.env.DB
+  const reqUpd = await c.env.DB
     .prepare(
       `UPDATE blood_requests SET status = ?, units_provided = ?, reviewed_by_id = ?, rejection_reason = COALESCE(NULLIF(?, ''), rejection_reason), updated_at = ?
-       WHERE id = ?`
+       WHERE id = ? AND status = ?`
     )
-    .bind(newStatus, provided, user.id, rejectionReason, ts, id)
+    .bind(newStatus, provided, user.id, rejectionReason, ts, id, String(br.status))
     .run();
+  if (!reqUpd.meta.changes) {
+    if (newStatus === 'fulfilled') {
+      await c.env.DB
+        .prepare('UPDATE blood_stock SET units_available = units_available + ?, last_updated = ? WHERE blood_group = ?')
+        .bind(reqUnits, ts, bg)
+        .run();
+    }
+    return fail(c, 409, `Request #${id} status changed concurrently; please refresh.`);
+  }
 
   await recordAuditLog(c, {
     action: 'UPDATE',

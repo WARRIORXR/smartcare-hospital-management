@@ -85,13 +85,12 @@ const AdminDoctorManagement = () => {
 
   const loadData = useCallback(async () => {
     try {
-      setLoading(true);
-      setLoadError(false);
       const [deptData, docData, staffData] = await Promise.all([
         hospitalService.getDepartments(true),
         hospitalService.getDoctors(),
         hospitalService.getStaffList().catch(() => []),
       ]);
+      setLoadError(false);
       setDepartments(Array.isArray(deptData) ? deptData : deptData?.results || []);
       setDoctors(Array.isArray(docData) ? docData : docData?.results || []);
       setStaffList(Array.isArray(staffData) ? staffData : staffData?.results || []);
@@ -104,8 +103,14 @@ const AdminDoctorManagement = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorizedAdmin) return;
-    loadData();
+    if (!isAuthorizedAdmin) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthorizedAdmin, loadData]);
 
   if (authLoading) {
@@ -194,10 +199,10 @@ const AdminDoctorManagement = () => {
       department: doc.department || '',
       specialization: doc.specialization || '',
       qualification: doc.qualification || '',
-      experience_years: doc.experience_years || 0,
-      consultation_fee: doc.consultation_fee || 500,
+      experience_years: doc.experience_years ?? 0,
+      consultation_fee: doc.consultation_fee ?? 500,
       room_number: doc.room_number || '',
-      avg_consult_minutes: doc.avg_consult_minutes || 15,
+      avg_consult_minutes: doc.avg_consult_minutes ?? 15,
       available_days: doc.available_days || 'Mon,Tue,Wed,Thu,Fri',
       is_available: doc.is_available,
     });
@@ -207,13 +212,21 @@ const AdminDoctorManagement = () => {
   const handleSaveDoctor = async (e) => {
     e.preventDefault();
     try {
+      const parsedExp = parseInt(doctorForm.experience_years, 10);
+      const parsedFee = parseFloat(doctorForm.consultation_fee);
+      const parsedMinutes = parseInt(doctorForm.avg_consult_minutes, 10);
+      const payload = {
+        ...doctorForm,
+        experience_years: Number.isNaN(parsedExp) || parsedExp < 0 ? 0 : parsedExp,
+        consultation_fee: Number.isNaN(parsedFee) || parsedFee < 0 ? 0 : parsedFee,
+        avg_consult_minutes: Number.isNaN(parsedMinutes) || parsedMinutes < 1 ? 15 : parsedMinutes,
+      };
       if (editingDoctor) {
-        const payload = { ...doctorForm };
         if (!payload.password) delete payload.password;
         await hospitalService.updateDoctor(editingDoctor.id, payload);
         showToast(`Dr. ${doctorForm.first_name.trim()} ${doctorForm.last_name.trim()} updated.`, 'success');
       } else {
-        await hospitalService.createDoctor(doctorForm);
+        await hospitalService.createDoctor(payload);
         showToast(`Dr. ${doctorForm.first_name.trim()} ${doctorForm.last_name.trim()} added.`, 'success');
       }
       setShowDoctorModal(false);
@@ -781,7 +794,7 @@ const AdminDoctorManagement = () => {
                 type="number"
                 min="0"
                 value={doctorForm.experience_years}
-                onChange={(e) => setDoctorForm({ ...doctorForm, experience_years: parseInt(e.target.value, 10) || 0 })}
+                onChange={(e) => setDoctorForm({ ...doctorForm, experience_years: e.target.value })}
                 className="input font-mono"
               />
             </div>
@@ -810,7 +823,7 @@ const AdminDoctorManagement = () => {
                 min="1"
                 required
                 value={doctorForm.avg_consult_minutes}
-                onChange={(e) => setDoctorForm({ ...doctorForm, avg_consult_minutes: parseInt(e.target.value, 10) || 15 })}
+                onChange={(e) => setDoctorForm({ ...doctorForm, avg_consult_minutes: e.target.value })}
                 className="input font-mono"
               />
               <p className="field-hint">Minutes per patient</p>
@@ -824,7 +837,7 @@ const AdminDoctorManagement = () => {
                 type="number"
                 min="0"
                 value={doctorForm.consultation_fee}
-                onChange={(e) => setDoctorForm({ ...doctorForm, consultation_fee: parseFloat(e.target.value) || 0 })}
+                onChange={(e) => setDoctorForm({ ...doctorForm, consultation_fee: e.target.value })}
                 className="input font-mono"
               />
               <p className="field-hint">In rupees</p>

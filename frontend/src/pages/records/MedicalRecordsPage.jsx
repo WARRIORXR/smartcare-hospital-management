@@ -61,8 +61,14 @@ const MedicalRecordsPage = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorizedRecords) return;
-    loadData();
+    if (!isAuthorizedRecords) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthorizedRecords, loadData]);
 
   if (authLoading) return <PageLoader />;

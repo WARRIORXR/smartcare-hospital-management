@@ -24,6 +24,7 @@ const PAGE_TITLES = {
   '/admin/analytics': 'Analytics',
   '/admin/manage': 'Staff and clinics',
   '/admin/beds': 'Ward beds',
+  '/admin/bloodbank': 'Blood stock',
   '/beds': 'Ward beds',
   '/beds/inpatients': 'Inpatients',
   '/bloodbank': 'Blood stock',

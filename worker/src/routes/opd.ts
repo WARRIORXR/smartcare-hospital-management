@@ -280,6 +280,9 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
 
   const timeSlot = String(body.time_slot || '').trim();
   if (timeSlot) {
+    if (!STANDARD_TIME_SLOTS.includes(timeSlot)) {
+      return fail(c, 400, 'Please choose a valid consultation time slot.', 'time_slot');
+    }
     const slotCountRow = await c.env.DB
       .prepare("SELECT COUNT(*) AS cnt FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND time_slot = ? AND status NOT IN ('cancelled', 'skipped')")
       .bind(doctorId, appointmentDate, timeSlot)
@@ -562,9 +565,12 @@ opdRoutes.post('/doctor/complete', requireAuth, async (c) => {
 
   const tok = tokenId
     ? await c.env.DB.prepare('SELECT id, token_code, status FROM opd_tokens WHERE id = ? AND doctor_id = ?').bind(tokenId, doctorId).first<Record<string, unknown>>()
-    : await c.env.DB.prepare("SELECT id, token_code, status FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND status = 'called' LIMIT 1").bind(doctorId, today).first<Record<string, unknown>>();
+    : await c.env.DB
+        .prepare("SELECT id, token_code, status FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND status IN ('called', 'in_progress') ORDER BY CASE status WHEN 'in_progress' THEN 0 ELSE 1 END ASC, id ASC LIMIT 1")
+        .bind(doctorId, today)
+        .first<Record<string, unknown>>();
 
-  if (!tok || tok.status === 'completed') {
+  if (!tok || !['called', 'in_progress'].includes(String(tok.status))) {
     return c.json({ detail: 'No active called patient to complete.' }, 400);
   }
 
@@ -587,7 +593,10 @@ opdRoutes.post('/doctor/skip', requireAuth, async (c) => {
 
   const tok = tokenId
     ? await c.env.DB.prepare('SELECT id, token_code FROM opd_tokens WHERE id = ? AND doctor_id = ?').bind(tokenId, doctorId).first<Record<string, unknown>>()
-    : await c.env.DB.prepare("SELECT id, token_code FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND status IN ('called', 'waiting') LIMIT 1").bind(doctorId, today).first<Record<string, unknown>>();
+    : await c.env.DB
+        .prepare(`SELECT id, token_code FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND status IN ('called', 'in_progress', 'waiting') ORDER BY CASE status WHEN 'called' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END ASC, ${PRIORITY_SQL} ASC, token_number ASC LIMIT 1`)
+        .bind(doctorId, today)
+        .first<Record<string, unknown>>();
 
   if (!tok) return c.json({ detail: 'No patient found to skip.' }, 400);
 

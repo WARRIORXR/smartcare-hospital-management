@@ -94,8 +94,14 @@ const PatientJourneyPage = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorized || !selectedPatientId) return;
-    fetchJourney(selectedPatientId);
+    if (!isAuthorized || !selectedPatientId) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) fetchJourney(selectedPatientId);
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthorized, selectedPatientId, fetchJourney]);
 
   if (authLoading) return <PageLoader />;

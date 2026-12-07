@@ -72,8 +72,14 @@ const BillingPage = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorizedBilling) return;
-    loadData();
+    if (!isAuthorizedBilling) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthorizedBilling, loadData]);
 
   if (authLoading) return <PageLoader />;

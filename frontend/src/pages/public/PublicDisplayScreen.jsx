@@ -7,9 +7,9 @@
  * each called token by voice.
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router-dom';
-import { ArrowRight, Maximize2, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Maximize2, Volume2, VolumeX } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import opdService from '../../services/opdService';
 import hospitalService from '../../services/hospitalService';
@@ -30,7 +30,7 @@ const roomLabel = (value) => {
 };
 
 const PublicDisplayScreen = () => {
-  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { user, isAuthenticated, loading: authLoading, getDashboardPath } = useAuth();
   const { doctorId } = useParams();
   const navigate = useNavigate();
 
@@ -70,7 +70,7 @@ const PublicDisplayScreen = () => {
   }, [isDisplayAuthorized, doctorId]);
 
   // Display data, every 5 seconds
-  const fetchDisplay = async () => {
+  const fetchDisplay = useCallback(async () => {
     const targetId = doctorId || activeDoctorId;
     if (!targetId || !isDisplayAuthorized) return false;
 
@@ -101,7 +101,7 @@ const PublicDisplayScreen = () => {
       setDisplayError('Could not reach the queue. Retrying…');
       return true;
     }
-  };
+  }, [doctorId, activeDoctorId, isDisplayAuthorized, soundEnabled]);
 
   const queueUnavailableRef = useRef(false);
 
@@ -110,14 +110,16 @@ const PublicDisplayScreen = () => {
     if (!isDisplayAuthorized) return undefined;
     let active = true;
     queueUnavailableRef.current = false;
-    setDisplayError(null);
-    fetchDisplay().then((shouldPoll) => {
-      if (active && !shouldPoll) queueUnavailableRef.current = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      fetchDisplay().then((shouldPoll) => {
+        if (active && !shouldPoll) queueUnavailableRef.current = true;
+      });
     });
     return () => {
       active = false;
     };
-  }, [isDisplayAuthorized, doctorId, activeDoctorId, soundEnabled]);
+  }, [isDisplayAuthorized, fetchDisplay]);
 
   // The board follows the queue every 5 seconds, while the screen is visible
   usePolling(() => {
@@ -160,10 +162,19 @@ const PublicDisplayScreen = () => {
 
           <div className="hidden border-l border-white/10 pl-6 text-right sm:block">
             <p className="font-mono text-2xl sm:text-3xl">{currentTime}</p>
-            <p className="text-sm text-[#7C808A]">{formatDate(displayData?.server_date || serverFallbackDate)}</p>
+            <p className="text-sm text-[#7C808A]">{displayData?.server_date || formatDate(serverFallbackDate)}</p>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate(getDashboardPath(user?.role))}
+              title="Back to portal"
+              className={`${CONTROL} text-[#A3A6AE] hover:text-white`}
+            >
+              <ArrowLeft size={16} strokeWidth={1.5} />
+              Back
+            </button>
             <button
               type="button"
               onClick={() => setSoundEnabled(!soundEnabled)}

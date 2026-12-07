@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { requireAuth } from '../auth';
 import { fetchMedicalRecordsDetailed } from '../serializers';
 import { AppEnv, fail, AuthUser, isAdminUser, nowIso, parseIntId, recordAuditLog } from '../utils';
@@ -239,7 +239,7 @@ recordsRoutes.get('/:pk', requireAuth, async (c) => {
   return c.json(rec);
 });
 
-recordsRoutes.put('/:pk', requireAuth, async (c) => {
+const updateRecordHandler = async (c: Context<AppEnv>) => {
   const user = c.get('user')!;
   const id = parseIntId(c.req.param('pk'));
   const existing = id ? await c.env.DB.prepare('SELECT * FROM medical_records WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
@@ -294,9 +294,10 @@ recordsRoutes.put('/:pk', requireAuth, async (c) => {
 
   const [updated] = await fetchMedicalRecordsDetailed(c.env.DB, 'WHERE mr.id = ?', [id]);
   return c.json(updated);
-});
+};
 
-recordsRoutes.patch('/:pk', requireAuth, async (c) => recordsRoutes.fetch(new Request(c.req.url, { method: 'PUT', headers: c.req.raw.headers, body: await c.req.raw.clone().arrayBuffer() }), c.env, c.executionCtx));
+recordsRoutes.put('/:pk', requireAuth, updateRecordHandler);
+recordsRoutes.patch('/:pk', requireAuth, updateRecordHandler);
 
 recordsRoutes.delete('/:pk', requireAuth, async (c) => {
   const user = c.get('user')!;

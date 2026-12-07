@@ -229,7 +229,16 @@ export async function fetchTokensDetailed(
               COALESCE(dept.name, doc_dept.name, 'General') AS department_name,
               (SELECT COUNT(*) FROM opd_tokens t2
                WHERE t2.doctor_id = t.doctor_id AND t2.appointment_date = t.appointment_date
-                 AND t2.status = 'waiting' AND t2.token_number < t.token_number) AS tokens_ahead_calc,
+                 AND t2.status = 'waiting'
+                 AND (
+                   (CASE t2.priority WHEN 'emergency' THEN 1 WHEN 'senior_citizen' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END)
+                   < (CASE t.priority WHEN 'emergency' THEN 1 WHEN 'senior_citizen' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END)
+                   OR (
+                     (CASE t2.priority WHEN 'emergency' THEN 1 WHEN 'senior_citizen' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END)
+                     = (CASE t.priority WHEN 'emergency' THEN 1 WHEN 'senior_citizen' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END)
+                     AND t2.token_number < t.token_number
+                   )
+                 )) AS tokens_ahead_calc,
               COALESCE((SELECT q.current_token FROM opd_queues q
                WHERE q.doctor_id = t.doctor_id AND q.queue_date = t.appointment_date LIMIT 1), 0) AS current_serving_token,
               EXISTS(SELECT 1 FROM doctor_feedbacks df WHERE df.token_id = t.id) AS has_feedback

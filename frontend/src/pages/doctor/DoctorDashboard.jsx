@@ -135,9 +135,16 @@ const DoctorDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated || !user || user.role !== 'doctor') return;
-    loadQueue();
-    loadHospitalData();
+    if (!isAuthenticated || !user || user.role !== 'doctor') return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      loadQueue();
+      loadHospitalData();
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthenticated, user, loadQueue, loadHospitalData]);
 
   // Live queue and hospital state every 5 seconds, while the tab is visible

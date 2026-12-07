@@ -37,6 +37,9 @@ const BloodRequestPage = () => {
     user?.role === 'bloodbank_staff' ||
     user?.role === 'admin' ||
     user?.is_staff;
+  const canLoadInpatients = Boolean(
+    user && (user.role === 'patient' || ['admin', 'doctor', 'reception'].includes(user.role) || user.is_staff)
+  );
 
   // Requests Data
   const [requests, setRequests] = useState([]);
@@ -54,6 +57,7 @@ const BloodRequestPage = () => {
 
   // Cross-module state: Inpatients & Journey
   const [inpatients, setInpatients] = useState([]);
+  const [selectedAdmissionId, setSelectedAdmissionId] = useState('');
   const [journeyModalOpen, setJourneyModalOpen] = useState(false);
   const [journeyPatientId, setJourneyPatientId] = useState(null);
 
@@ -75,11 +79,12 @@ const BloodRequestPage = () => {
   // Fetch Live Stock, Requests & Active Inpatients
   const loadData = useCallback(async () => {
     try {
-      setLoading(true);
       const [stockData, reqData, inpatientsData] = await Promise.all([
         bloodBankService.getLiveStock(),
         bloodBankService.getRequests(),
-        bedService.getActiveAdmissions().catch(() => ({ admissions: [] })),
+        canLoadInpatients
+          ? bedService.getActiveAdmissions().catch(() => ({ admissions: [] }))
+          : Promise.resolve({ admissions: [] }),
       ]);
 
       const stockMap = {};
@@ -95,11 +100,17 @@ const BloodRequestPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [canLoadInpatients, showToast]);
 
   useEffect(() => {
-    if (!isAuthUser) return;
-    loadData();
+    if (!isAuthUser) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthUser, loadData]);
 
   // Defensive Guard: Must be authenticated
@@ -112,6 +123,7 @@ const BloodRequestPage = () => {
 
   // Handler for quick-selecting an active inpatient
   const handleSelectInpatient = (admissionId) => {
+    setSelectedAdmissionId(admissionId);
     if (!admissionId) return;
     const adm = inpatients.find((a) => String(a.id) === String(admissionId));
     if (!adm) return;
@@ -170,6 +182,7 @@ const BloodRequestPage = () => {
       }
 
       setFormData(blankForm());
+      setSelectedAdmissionId('');
       await loadData();
     } catch (err) {
       console.error('Failed to create blood request:', err);
@@ -311,9 +324,9 @@ const BloodRequestPage = () => {
               </label>
               <select
                 id="req-inpatient"
+                value={selectedAdmissionId}
                 onChange={(e) => handleSelectInpatient(e.target.value)}
                 className="input"
-                defaultValue=""
               >
                 <option value="">Choose one to fill in the name and ward</option>
                 {inpatients.map((adm) => (

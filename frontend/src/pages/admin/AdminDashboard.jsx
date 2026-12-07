@@ -86,7 +86,7 @@ const AUDIT_BADGE = (action) => {
   const act = String(action || '').toUpperCase();
   if (act.includes('DENIED') || act.includes('FAIL')) return 'badge-danger';
   if (act === 'CREATE') return 'badge-success';
-  if (act === 'DOWNLOAD') return 'badge-warning';
+  if (act === 'DOWNLOAD' || act === 'EXPORT') return 'badge-warning';
   if (act === 'VIEW') return 'badge-accent';
   return 'badge-neutral';
 };
@@ -105,18 +105,18 @@ const AdminDashboard = () => {
   const [exportingFormat, setExportingFormat] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [lastRefreshed, setLastRefreshed] = useState(new Date());
+  const [lastRefreshed, setLastRefreshed] = useState(() => new Date());
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   const isAuthorizedAdmin = Boolean(isAuthenticated && user && (user.role === 'admin' || user.is_staff));
 
   const fetchAnalytics = useCallback(async () => {
     try {
-      setError(null);
       const [data, logsData] = await Promise.all([
         hospitalService.getAdminAnalytics(),
         hospitalService.getAuditLogs().catch(() => []),
       ]);
+      setError(null);
       setAnalytics(data);
       setAuditLogs(Array.isArray(logsData) ? logsData : logsData?.results || []);
       setLastRefreshed(new Date());
@@ -129,8 +129,14 @@ const AdminDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorizedAdmin) return;
-    fetchAnalytics();
+    if (!isAuthorizedAdmin) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) fetchAnalytics();
+    });
+    return () => {
+      active = false;
+    };
   }, [isAuthorizedAdmin, fetchAnalytics]);
 
   // Figures every 15 seconds while auto-refresh is on and the tab is visible
@@ -159,7 +165,7 @@ const AdminDashboard = () => {
 
   const filteredAuditLogs = auditLogs.filter((log) => {
     const act = (log.action || '').toUpperCase();
-    if (auditFilter === 'phi' && !['VIEW', 'CREATE', 'UPDATE', 'DOWNLOAD'].includes(act)) {
+    if (auditFilter === 'phi' && !['VIEW', 'CREATE', 'UPDATE', 'DOWNLOAD', 'EXPORT'].includes(act)) {
       return false;
     }
     if (auditFilter === 'denied' && !act.includes('DENIED') && !act.includes('FAIL')) {
