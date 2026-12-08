@@ -467,7 +467,7 @@ const DoctorDashboard = () => {
     doctor?.avg_consult_minutes ? `About ${doctor.avg_consult_minutes} minutes per patient` : null,
   ].filter(Boolean).join(' · ');
   const freeBeds = bedOverview?.summary?.available_beds;
-  const GENDER_LABEL = { M: 'Male', F: 'Female', O: 'Other' };
+  const GENDER_LABEL = { M: 'Male', F: 'Female', O: 'Other', prefer_not_to_say: 'Prefer not to say' };
 
   // Blood request form. Until the stock has loaded, no count is shown.
   const stockKnown = Object.keys(liveStock).length > 0;

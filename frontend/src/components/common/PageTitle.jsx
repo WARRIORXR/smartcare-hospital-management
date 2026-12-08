@@ -9,6 +9,7 @@ import React, { useEffect } from 'react';
 const SITE = 'SmartCare Hospital';
 
 const PAGE_TITLES = {
+  '/doctors': 'Doctors',
   '/patient/dashboard': 'Patient portal',
   '/patient/book-token': 'Book a token',
   '/patient/book-slot': 'Book a slot',

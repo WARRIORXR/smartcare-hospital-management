@@ -7,6 +7,7 @@
 import React, { useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 import authService from '../services/authService';
 import { BrandLogo } from '../components/common/Navbar';
 import LanguageSwitcher from '../components/common/LanguageSwitcher';
@@ -15,6 +16,7 @@ import PageTitle from '../components/common/PageTitle';
 const ResetPassword = () => {
   const { uid, token } = useParams();
   const navigate = useNavigate();
+  const { t } = useLanguage();
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -26,7 +28,7 @@ const ResetPassword = () => {
     e.preventDefault();
     setError('');
     if (newPassword !== confirmPassword) {
-      setError('The two passwords do not match.');
+      setError(t('rpErrMismatch'));
       return;
     }
 
@@ -45,7 +47,7 @@ const ResetPassword = () => {
       if (data?.new_password) {
         setError(Array.isArray(data.new_password) ? data.new_password[0] : data.new_password);
       } else {
-        setError(data?.detail || 'This reset link is invalid or has expired. Ask for a new one.');
+        setError(data?.detail || t('rpErrInvalid'));
       }
     } finally {
       setLoading(false);
@@ -54,24 +56,24 @@ const ResetPassword = () => {
 
   return (
     <div className="flex min-h-screen flex-col bg-card px-6 py-6 sm:px-12">
-      <PageTitle title="Set a new password" />
+      <PageTitle title={t('rpTitle')} />
 
       <div className="flex items-center justify-between gap-3">
-        <Link to="/" aria-label="SmartCare Hospital home" className="self-start">
+        <Link to="/" aria-label={t('ovPageTitle')} className="self-start">
           <BrandLogo />
         </Link>
         <LanguageSwitcher />
       </div>
 
       <main className="mx-auto my-auto w-full max-w-[400px] py-10">
-        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">Set a new password</h1>
+        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">{t('rpTitle')}</h1>
         <p className="mt-1 text-sm text-muted">
-          At least 8 characters, with an uppercase letter, a lowercase letter and a number or symbol.
+          {t('rpIntro')}
         </p>
 
         {success ? (
           <p role="status" className="mt-5 rounded-lg bg-success-tint px-4 py-3 text-sm leading-5 text-ink">
-            Your password is changed. Taking you to sign in.
+            {t('rpSuccess')}
           </p>
         ) : (
           <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
@@ -83,7 +85,7 @@ const ResetPassword = () => {
 
             <div>
               <label htmlFor="new-password" className="label">
-                New password
+                {t('rpFieldNewPassword')}
               </label>
               <input
                 id="new-password"
@@ -99,7 +101,7 @@ const ResetPassword = () => {
 
             <div>
               <label htmlFor="confirm-password" className="label">
-                Repeat the new password
+                {t('rpFieldConfirmPassword')}
               </label>
               <input
                 id="confirm-password"
@@ -114,15 +116,15 @@ const ResetPassword = () => {
             </div>
 
             <button type="submit" disabled={loading} className="btn btn-primary btn-lg w-full">
-              {loading ? 'Saving…' : 'Save new password'}
+              {loading ? t('rpSaving') : t('rpSavePassword')}
             </button>
           </form>
         )}
 
         <p className="mt-6 text-center text-sm text-muted">
           <Link to="/login" className="inline-flex items-center gap-1.5 font-medium text-cobalt hover:underline">
-            <ArrowLeft size={16} strokeWidth={1.5} />
-            Back to sign in
+            <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+            {t('rpBackToSignIn')}
           </Link>
         </p>
       </main>

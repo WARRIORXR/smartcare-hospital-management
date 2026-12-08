@@ -17,7 +17,7 @@ import { usePolling } from '../../hooks/usePolling';
 import TokenTicket from '../../components/common/TokenTicket';
 import { formatTime } from '../../utils/format';
 
-const GENDER_LABEL = { M: 'Male', F: 'Female', O: 'Other' };
+const GENDER_LABEL = { M: 'Male', F: 'Female', O: 'Other', prefer_not_to_say: 'Prefer not to say' };
 const TOKEN_STATUS = { waiting: 'Waiting', called: 'Called', in_progress: 'In consultation' };
 const PRIORITY_BADGE = { emergency: ['Emergency', 'badge-danger'], senior_citizen: ['Senior citizen', 'badge-warning'] };
 

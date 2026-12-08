@@ -271,6 +271,16 @@ export async function computeAnalyticsData(db: D1Database): Promise<AnalyticsRep
   } as AnalyticsReportPayload & { alerts: unknown };
 }
 
+async function getOptionalUser(c: Context<AppEnv>): Promise<AuthUser | null> {
+  const authHeader = c.req.header('Authorization') || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match || !c.env.JWT_SECRET) return null;
+  const claims = await verifyJwt(match[1].trim(), c.env.JWT_SECRET);
+  if (!claims || claims.token_type !== 'access') return null;
+  if (await isTokenBlacklisted(c.env.DB, claims.jti)) return null;
+  return await loadAuthUserById(c.env.DB, claims.user_id);
+}
+
 export const accountsRoutes = new Hono<AppEnv>({ strict: false });
 
 accountsRoutes.post('/login', async (c) => {
@@ -404,6 +414,18 @@ accountsRoutes.post('/register', async (c) => {
 
   const firstName = String(body.first_name || '').trim();
   const lastName = String(body.last_name || '').trim();
+  const rawGender = String(body.gender ?? '').trim();
+  const rawBloodGroup = String(body.blood_group ?? '').trim();
+  const VALID_GENDERS = new Set(['', 'M', 'F', 'O', 'prefer_not_to_say']);
+  const VALID_BLOOD_INPUTS = new Set(['', 'unknown', ...ALL_BLOOD_GROUPS]);
+  if (!VALID_GENDERS.has(rawGender)) {
+    return fail(c, 400, 'Please choose a valid gender option.', 'gender');
+  }
+  if (!VALID_BLOOD_INPUTS.has(rawBloodGroup)) {
+    return fail(c, 400, 'Please choose a valid blood group.', 'blood_group');
+  }
+  const normalizedBloodGroup = rawBloodGroup === 'unknown' ? '' : rawBloodGroup;
+
   const pwErrors = validatePasswordComplexity(password, { username, email, first_name: firstName, last_name: lastName });
   if (pwErrors.length > 0) return c.json({ password: pwErrors }, 400);
 
@@ -433,8 +455,8 @@ accountsRoutes.post('/register', async (c) => {
       userId,
       patCode,
       body.date_of_birth ? String(body.date_of_birth) : null,
-      String(body.gender || ''),
-      String(body.blood_group || ''),
+      rawGender,
+      normalizedBloodGroup,
       String(body.address || '')
     )
     .run();
@@ -953,8 +975,11 @@ accountsRoutes.get('/patients/:pk/journey', requireAuth, async (c) => {
       username: String(patRow.username),
       email: String(patRow.email || ''),
       phone: String(patRow.phone || 'N/A'),
-      blood_group: String(patRow.blood_group || 'Not Specified'),
-      gender: String(patRow.gender || 'Not Specified'),
+      blood_group: String(patRow.blood_group && patRow.blood_group !== 'unknown' ? patRow.blood_group : 'Not Specified'),
+      gender:
+        patRow.gender === 'prefer_not_to_say'
+          ? 'Prefer not to say'
+          : String(patRow.gender || 'Not Specified'),
       address: String(patRow.address || 'N/A'),
       emergency_contact: patRow.emergency_contact_name
         ? `${String(patRow.emergency_contact_name)} (${String(patRow.emergency_contact_phone || '')})`
@@ -981,8 +1006,9 @@ accountsRoutes.get('/patients/:pk/journey', requireAuth, async (c) => {
   });
 });
 
-accountsRoutes.get('/departments', requireAuth, async (c) => {
-  const showAll = c.req.query('all')?.toLowerCase() === 'true' && isAdminUser(c.get('user')!);
+accountsRoutes.get('/departments', async (c) => {
+  const optionalUser = await getOptionalUser(c);
+  const showAll = c.req.query('all')?.toLowerCase() === 'true' && Boolean(optionalUser && isAdminUser(optionalUser));
   return c.json(await fetchDepartmentsList(c.env.DB, showAll));
 });
 
@@ -1073,11 +1099,42 @@ accountsRoutes.patch('/doctors/toggle-availability', requireAuth, async (c) => {
   });
 });
 
-accountsRoutes.get('/doctors', requireAuth, async (c) => {
+accountsRoutes.get('/doctors', async (c) => {
+  const optionalUser = await getOptionalUser(c);
   const deptId = parseIntId(c.req.query('department'));
   const availableOnly = c.req.query('available')?.toLowerCase() === 'true';
   const search = c.req.query('search') || undefined;
-  return c.json(await fetchDoctorsList(c.env.DB, { departmentId: deptId ?? undefined, availableOnly, search }));
+  const list = await fetchDoctorsList(c.env.DB, { departmentId: deptId ?? undefined, availableOnly, search });
+  if (optionalUser) {
+    return c.json(list);
+  }
+  return c.json(
+    list.map((doc) => ({
+      id: doc.id,
+      doctor_name: doc.doctor_name,
+      department: doc.department,
+      department_name: doc.department_name,
+      specialization: doc.specialization,
+      qualification: doc.qualification,
+      experience_years: doc.experience_years,
+      consultation_fee: doc.consultation_fee,
+      room_number: doc.room_number,
+      avg_consult_minutes: doc.avg_consult_minutes,
+      available_days: doc.available_days,
+      is_available: doc.is_available,
+      waiting_patients_count: doc.waiting_patients_count,
+      estimated_wait_time: doc.estimated_wait_time,
+      today_total_tokens: doc.today_total_tokens,
+      current_serving_token: doc.current_serving_token,
+      average_rating: doc.average_rating,
+      feedback_count: doc.feedback_count,
+      upcoming_leaves: doc.upcoming_leaves.map((lv) => ({
+        id: lv.id,
+        start_date: lv.start_date,
+        end_date: lv.end_date,
+      })),
+    }))
+  );
 });
 
 accountsRoutes.post('/doctors', requireAuth, async (c) => {

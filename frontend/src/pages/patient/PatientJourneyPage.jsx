@@ -17,7 +17,7 @@ import Avatar from '../../components/common/Avatar';
 import CareTimeline from '../../components/common/CareTimeline';
 import { useToast } from '../../context/ToastContext';
 
-const GENDERS = { M: 'Male', F: 'Female', O: 'Other' };
+const GENDERS = { M: 'Male', F: 'Female', O: 'Other', prefer_not_to_say: 'Prefer not to say' };
 
 const PatientJourneyPage = () => {
   const { patientId: urlPatientId } = useParams();

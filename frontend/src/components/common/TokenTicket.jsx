@@ -8,6 +8,7 @@
 
 import React from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { useLanguage } from '../../context/LanguageContext';
 
 const Fact = ({ label, value }) => (
   <div className="min-w-0">
@@ -30,6 +31,7 @@ const TokenTicket = ({
   notchColor = 'var(--color-page)',
   className = '',
 }) => {
+  const { t } = useLanguage();
   const notch = { backgroundColor: notchColor };
   return (
     <div
@@ -39,7 +41,7 @@ const TokenTicket = ({
       <div className="p-5 pb-4">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-xs leading-4 text-faint">SmartCare Hospital · OPD token</p>
+            <p className="text-xs leading-4 text-faint">{t('qpTicketHeader')}</p>
             <p className="token-code mt-1 text-[44px] leading-[52px] text-ink">{tokenCode}</p>
           </div>
           {qrValue ? (

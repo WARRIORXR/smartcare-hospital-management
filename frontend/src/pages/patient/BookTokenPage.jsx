@@ -10,6 +10,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
 import hospitalService from '../../services/hospitalService';
 import PageLoader from '../../components/common/PageLoader';
 import Avatar from '../../components/common/Avatar';
@@ -18,14 +19,9 @@ import { formatMoney } from '../../utils/format';
 // Assumes 15 minutes per patient when a doctor has not set an average.
 const DEFAULT_CONSULT_MINUTES = 15;
 
-const queueBadge = (count) => {
-  if (count === 0) return { cls: 'badge-success', text: 'No wait' };
-  if (count <= 3) return { cls: 'badge-accent', text: `${count} waiting` };
-  return { cls: 'badge-warning', text: `Busy, ${count} waiting` };
-};
-
 const BookTokenPage = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { t, tDept } = useLanguage();
   const navigate = useNavigate();
 
   const isPatient = Boolean(isAuthenticated && user && user.role === 'patient');
@@ -36,25 +32,33 @@ const BookTokenPage = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
 
+  const queueBadge = (count) => {
+    if (count === 0) return { cls: 'badge-success', text: t('btNoWait') };
+    if (count <= 3) return { cls: 'badge-accent', text: t('btWaiting', { n: count }) };
+    return { cls: 'badge-warning', text: t('btBusyWaiting', { n: count }) };
+  };
+
   useEffect(() => {
     if (!isPatient) return undefined;
-    const fetchData = async () => {
+    let active = true;
+    Promise.resolve().then(async () => {
       try {
-        setLoading(true);
         const [depts, docs] = await Promise.all([
           hospitalService.getDepartments(false),
           hospitalService.getDoctors({ available: true }),
         ]);
+        if (!active) return;
         setDepartments(depts);
         setDoctors(docs);
       } catch (err) {
         console.error('Failed to load departments or doctors', err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
+    });
+    return () => {
+      active = false;
     };
-    fetchData();
-    return undefined;
   }, [isPatient]);
 
   if (authLoading) return <PageLoader />;
@@ -63,10 +67,12 @@ const BookTokenPage = () => {
   const filteredDoctors = doctors.filter((doc) => {
     const matchesDept = selectedDeptId ? doc.department === parseInt(selectedDeptId, 10) : true;
     const term = searchTerm.toLowerCase();
+    const localizedDept = tDept(doc.department_name || '').toLowerCase();
     const matchesSearch =
       doc.doctor_name.toLowerCase().includes(term) ||
       (doc.specialization && doc.specialization.toLowerCase().includes(term)) ||
-      (doc.department_name && doc.department_name.toLowerCase().includes(term));
+      (doc.department_name && doc.department_name.toLowerCase().includes(term)) ||
+      (localizedDept && localizedDept.includes(term));
     return matchesDept && matchesSearch;
   });
 
@@ -79,28 +85,28 @@ const BookTokenPage = () => {
     <div className="page py-8 space-y-6">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Book a token or a slot</h1>
-          <p className="page-desc">Compare today’s queues, or reserve a time slot up to 30 days ahead.</p>
+          <h1 className="page-title">{t('btTitle')}</h1>
+          <p className="page-desc">{t('btDesc')}</p>
         </div>
         <div className="page-actions">
           <button type="button" onClick={() => navigate('/patient/doctors')} className="btn btn-secondary">
-            Doctors
+            {t('portalQuickDoctorsTitle')}
           </button>
           <button type="button" onClick={() => navigate('/patient/tokens')} className="btn btn-primary">
-            My passes
+            {t('navMyPasses')}
           </button>
         </div>
       </div>
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="scroll-x flex items-center gap-1" role="group" aria-label="Filter by department">
+        <div className="scroll-x flex items-center gap-1" role="group" aria-label={t('docFilterDeptAria')}>
           <button
             type="button"
             aria-pressed={selectedDeptId === ''}
             onClick={() => setSelectedDeptId('')}
             className={chipClass(selectedDeptId === '')}
           >
-            All departments
+            {t('docAllDepts')}
           </button>
           {departments.map((dept) => {
             const id = dept.id.toString();
@@ -113,7 +119,7 @@ const BookTokenPage = () => {
                 aria-pressed={selectedDeptId === id}
                 className={chipClass(selectedDeptId === id)}
               >
-                {dept.name}
+                {tDept(dept.name)}
                 <span className="ml-1.5 text-xs text-faint">{count}</span>
               </button>
             );
@@ -121,11 +127,11 @@ const BookTokenPage = () => {
         </div>
 
         <div className="relative lg:w-72">
-          <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+          <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" aria-hidden="true" />
           <input
             type="search"
-            aria-label="Search doctors"
-            placeholder="Search doctors"
+            aria-label={t('docSearchAria')}
+            placeholder={t('docSearchPlaceholder')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="input pl-9"
@@ -134,11 +140,11 @@ const BookTokenPage = () => {
       </div>
 
       {loading ? (
-        <PageLoader label="Loading doctors" />
+        <PageLoader label={t('docLoading')} />
       ) : filteredDoctors.length === 0 ? (
         <div className="card empty-state">
-          <h2 className="text-base font-semibold text-ink">No doctors match</h2>
-          <p className="mt-1 text-[13px]">Try another department or clear your search.</p>
+          <h2 className="text-base font-semibold text-ink">{t('docNoMatchTitle')}</h2>
+          <p className="mt-1 text-[13px]">{t('docNoMatchDesc')}</p>
         </div>
       ) : (
         <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -154,7 +160,7 @@ const BookTokenPage = () => {
                     <h2 className="text-base font-semibold leading-6 text-ink">{doc.doctor_name}</h2>
                     <p className="min-h-[36px] text-[13px] leading-[18px] text-muted">{doc.specialization}</p>
                     <p className="mt-0.5 text-xs text-faint">
-                      {[doc.department_name, doc.room_number].filter(Boolean).join(' · ')}
+                      {[tDept(doc.department_name), doc.room_number].filter(Boolean).join(' · ')}
                     </p>
                   </div>
                   <span className={`badge ${badge.cls}`}>{badge.text}</span>
@@ -162,21 +168,21 @@ const BookTokenPage = () => {
 
                 <dl className="mt-4 grid grid-cols-3 gap-3 border-y border-hairline py-3">
                   <div>
-                    <dt className="text-xs text-faint">Waiting</dt>
+                    <dt className="text-xs text-faint">{t('btWaitingLabel')}</dt>
                     <dd className="mt-0.5 text-lg font-medium text-ink">{waiting}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-faint">Est. wait</dt>
-                    <dd className="mt-0.5 text-lg font-medium text-ink">{estWait} min</dd>
+                    <dt className="text-xs text-faint">{t('btEstWait')}</dt>
+                    <dd className="mt-0.5 text-lg font-medium text-ink">{t('docVisitMins', { n: estWait })}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-faint">Fee</dt>
+                    <dt className="text-xs text-faint">{t('docFee')}</dt>
                     <dd className="mt-0.5 text-lg font-medium text-ink">{formatMoney(doc.consultation_fee)}</dd>
                   </div>
                 </dl>
 
                 <p className="mt-3 text-xs text-faint">
-                  {doc.avg_consult_minutes ? `About ${doc.avg_consult_minutes} minutes per patient` : 'Walk-in and advance slots'}
+                  {doc.avg_consult_minutes ? t('btMinsPerPatient', { n: doc.avg_consult_minutes }) : t('btWalkInSlots')}
                   {doc.qualification ? ` · ${doc.qualification}` : ''}
                 </p>
 
@@ -185,7 +191,7 @@ const BookTokenPage = () => {
                   onClick={() => navigate(`/patient/book-slot/${doc.id}`)}
                   className="btn btn-primary mt-4 w-full"
                 >
-                  Book
+                  {t('btBook')}
                 </button>
               </li>
             );

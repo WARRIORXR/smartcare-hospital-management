@@ -22,31 +22,31 @@ const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 const SANDBOX_ROLES = [
   {
     id: 'patient',
-    label: 'Patient',
+    labelKey: 'authRolePatient',
     username: 'rahul.kumar',
     password: 'Patient@Demo26',
-    desc: 'Book tokens, follow the queue, and see your records, bills and alerts.',
+    descKey: 'authDescPatient',
   },
   {
     id: 'doctor',
-    label: 'Doctor',
+    labelKey: 'authRoleDoctor',
     username: 'dr.sharma',
     password: 'Doctor@Demo26',
-    desc: 'Call the next patient, write prescriptions, and admit from the queue.',
+    descKey: 'authDescDoctor',
   },
   {
     id: 'reception',
-    label: 'Reception',
+    labelKey: 'authRoleReception',
     username: 'reception.desk',
     password: 'Reception@Demo26',
-    desc: 'Issue walk-in tokens, manage beds, and settle bills.',
+    descKey: 'authDescReception',
   },
   {
     id: 'bloodbank_staff',
-    label: 'Blood bank',
+    labelKey: 'authRoleBloodBank',
     username: 'bloodbank.staff',
     password: 'BloodBank@Demo26',
-    desc: 'Manage stock for eight blood groups, donors, and requests.',
+    descKey: 'authDescBloodBank',
   },
 ];
 
@@ -109,7 +109,7 @@ const Login = () => {
     setError('');
 
     if (!formData.username.trim() || !formData.password) {
-      setError('Enter both your username and password.');
+      setError(t('authErrEnterBoth'));
       return;
     }
 
@@ -121,12 +121,12 @@ const Login = () => {
     } catch (err) {
       const status = err?.response?.status;
       if (status === 429) {
-        setError('Too many sign-in attempts. Wait a minute and try again.');
+        setError(t('authErrTooMany'));
       } else {
         setError(
           err.response?.data?.detail ||
             err.response?.data?.message ||
-            'That username and password do not match an account.'
+            t('authErrWrongCredentials')
         );
       }
     } finally {
@@ -139,29 +139,29 @@ const Login = () => {
 
   return (
     <div className="flex min-h-screen flex-col bg-card lg:flex-row">
-      <PageTitle title="Sign in" />
+      <PageTitle title={t('signIn')} />
 
       {/* Left: brand and the product */}
       <aside className="flex flex-col gap-8 border-b border-hairline bg-page px-6 py-6 sm:px-12 lg:w-[48%] lg:border-b-0 lg:border-r lg:px-14 lg:py-8">
-        <Link to="/" className="self-start" aria-label="SmartCare Hospital home">
+        <Link to="/" className="self-start" aria-label={t('ovPageTitle')}>
           <BrandLogo />
         </Link>
 
         <div className="hidden w-full lg:block">
-          <h2 className="text-2xl font-semibold tracking-[-0.02em] text-ink">Your visit, from token to receipt</h2>
+          <h2 className="text-2xl font-semibold tracking-[-0.02em] text-ink">{t('authHeroTitle')}</h2>
           <p className="mt-1 text-sm text-muted">
-            The same record follows you through the queue, the ward and the billing desk.
+            {t('authHeroText')}
           </p>
           <QueuePreview className="mt-5 w-full max-w-[560px]" />
         </div>
 
         {IS_DEMO_MODE ? (
           <div className="flex items-start gap-3 rounded-lg bg-warning-tint px-4 py-3 text-xs leading-[18px] text-ink">
-            <TriangleAlert size={16} strokeWidth={1.5} className="mt-0.5 shrink-0 text-warning" />
+            <TriangleAlert size={16} strokeWidth={1.5} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
             <span>{t('sandboxNotice')}</span>
           </div>
         ) : (
-          <p className="text-xs leading-[18px] text-faint">Staff accounts are issued by the hospital administrator.</p>
+          <p className="text-xs leading-[18px] text-faint">{t('authStaffNotice')}</p>
         )}
       </aside>
 
@@ -172,21 +172,21 @@ const Login = () => {
             to="/"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-muted transition-colors hover:text-ink"
           >
-            <ArrowLeft size={16} strokeWidth={1.5} />
-            Hospital overview
+            <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+            {t('authBackHospital')}
           </Link>
           <LanguageSwitcher />
         </div>
 
         <div className="mx-auto my-auto w-full max-w-[400px] py-10">
-          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">Sign in</h1>
+          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">{t('signIn')}</h1>
           <p className="mt-1 text-sm text-muted">
-            {IS_DEMO_MODE ? 'Use your patient or staff account, or pick a demo account to fill the form.' : 'Use your patient or staff account.'}
+            {IS_DEMO_MODE ? t('authDemoSubtitle') : t('authDirectSubtitle')}
           </p>
 
           {IS_DEMO_MODE && (
             <div className="mt-5">
-              <p className="label-meta">Demo accounts</p>
+              <p className="label-meta">{t('authDemoAccounts')}</p>
               <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {SANDBOX_ROLES.map((role) => {
                   const selected = activeRole === role.id;
@@ -202,13 +202,13 @@ const Login = () => {
                           : 'text-muted hover:bg-raised hover:text-ink'
                       }`}
                     >
-                      {role.label}
+                      {t(role.labelKey)}
                     </button>
                   );
                 })}
               </div>
               {currentRoleInfo && (
-                <p className="mt-2 text-xs leading-[18px] text-faint">{currentRoleInfo.desc}</p>
+                <p className="mt-2 text-xs leading-[18px] text-faint">{t(currentRoleInfo.descKey)}</p>
               )}
             </div>
           )}
@@ -221,7 +221,7 @@ const Login = () => {
             )}
 
             <div>
-              <label htmlFor="username" className="label">Username</label>
+              <label htmlFor="username" className="label">{t('authFieldUsername')}</label>
               <input
                 id="username"
                 name="username"
@@ -230,14 +230,14 @@ const Login = () => {
                 required
                 value={formData.username}
                 onChange={handleChange}
-                placeholder="Your username"
+                placeholder={t('authPlaceholderUsername')}
                 className="input"
               />
             </div>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <label htmlFor="password" className="label mb-0">Password</label>
+                <label htmlFor="password" className="label mb-0">{t('authFieldPassword')}</label>
                 <Link
                   to="/forgot-password"
                   className="text-xs font-medium text-cobalt hover:underline"
@@ -259,22 +259,24 @@ const Login = () => {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-pressed={showPassword}
+                  aria-label={showPassword ? t('authHidePassword') : t('authShowPassword')}
                   className="absolute inset-y-1 right-1 cursor-pointer rounded-md px-2.5 text-xs font-medium text-muted transition-colors hover:bg-raised hover:text-ink"
                 >
-                  {showPassword ? 'Hide' : 'Show'}
+                  {showPassword ? t('authHidePassword') : t('authShowPassword')}
                 </button>
               </div>
             </div>
 
             <button type="submit" disabled={loading} className="btn btn-primary btn-lg w-full">
-              {loading ? 'Signing in…' : t('signIn')}
+              {loading ? t('authSigningIn') : t('authBtnSignIn')}
             </button>
           </form>
 
           <p className="mt-6 text-center text-sm text-muted">
-            New patient?{' '}
+            {t('authNewPatient')}{' '}
             <Link to="/register" className="font-medium text-cobalt hover:underline">
-              Register an account
+              {t('authLinkRegister')}
             </Link>
           </p>
         </div>

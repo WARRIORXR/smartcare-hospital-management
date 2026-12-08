@@ -77,8 +77,9 @@ function App() {
               {/* A page's code is fetched on first visit; the loader covers that moment */}
               <Suspense fallback={<PageLoader label="Loading page" />}>
               <Routes>
-              {/* Public Hospital Overview & Authentication Routes */}
+              {/* Public Hospital Overview, Doctor Browse & Authentication Routes */}
               <Route path="/" element={<HospitalOverview />} />
+              <Route path="/doctors" element={<DoctorList />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
