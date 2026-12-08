@@ -547,10 +547,10 @@ const DoctorDashboard = () => {
             <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="token-code text-[32px] leading-10 text-cobalt">{currentPatient.token_code}</span>
+                  <span className="token-code text-3xl text-cobalt">{currentPatient.token_code}</span>
                   {getPriorityBadge(currentPatient.priority)}
                 </div>
-                <h3 className="mt-1 text-xl font-semibold text-ink">{currentPatient.patient_name}</h3>
+                <h3 className="mt-1 text-xl font-medium text-ink">{currentPatient.patient_name}</h3>
 
                 <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[13px] leading-[18px]">
                   <div className="flex gap-1.5">
@@ -1164,13 +1164,13 @@ const DoctorDashboard = () => {
                   >
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-ink">{donor.name}</p>
-                      <p className="truncate text-[13px] text-muted">
+                      <p className="truncate text-sub text-muted">
                         {donor.blood_group} · {donor.city || 'City not recorded'} ·{' '}
                         <span className="font-mono">{donor.phone}</span>
                       </p>
                     </div>
                     <a href={`tel:${donor.phone}`} className="btn btn-secondary btn-sm shrink-0">
-                      <Phone size={14} strokeWidth={1.5} />
+                      <Phone size={16} strokeWidth={1.5} />
                       Call
                     </a>
                   </li>

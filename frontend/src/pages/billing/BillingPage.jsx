@@ -164,7 +164,7 @@ const BillingPage = () => {
         </div>
         <div className="stat">
           <p className="stat-label">Outstanding</p>
-          <p className="mt-1 text-[22px] leading-8 font-medium text-ink">{formatMoney(unpaidTotal)}</p>
+          <p className="stat-value">{formatMoney(unpaidTotal)}</p>
         </div>
       </div>
 
@@ -186,7 +186,7 @@ const BillingPage = () => {
         </div>
 
         <div className="flex items-center gap-2 pb-2">
-          <span className="text-[13px] text-muted">{isStaff ? 'Mark as paid with' : 'Pay with'}</span>
+          <span className="text-sub text-muted">{isStaff ? 'Mark as paid with' : 'Pay with'}</span>
           <div className="flex gap-1" role="group" aria-label="Payment method">
             {METHODS.map((m) => (
               <button
@@ -218,12 +218,12 @@ const BillingPage = () => {
           <PageLoader label="Loading invoices" />
         ) : filteredInvoices.length === 0 ? (
           <div className="empty-state">
-            <h3 className="text-base font-semibold text-ink">{emptyText[0]}</h3>
-            <p className="mt-1 text-[13px]">{emptyText[1]}</p>
+            <h3 className="text-base font-medium text-ink">{emptyText[0]}</h3>
+            <p className="mt-1 text-sub">{emptyText[1]}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-sub">
               <thead>
                 <tr>
                   <th scope="col" className="th">Invoice</th>
@@ -250,13 +250,13 @@ const BillingPage = () => {
                             className="flex cursor-pointer items-center gap-1.5 font-mono font-medium text-ink"
                           >
                             <ChevronRight
-                              size={14}
+                              size={16}
                               strokeWidth={1.5}
                               className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`}
                             />
                             {inv.invoice_number}
                           </button>
-                          <p className="mt-0.5 pl-5 text-xs text-muted">{formatDateTime(inv.created_at)}</p>
+                          <p className="mt-0.5 pl-6 text-xs text-muted">{formatDateTime(inv.created_at)}</p>
                         </td>
 
                         <td className="td">
@@ -291,7 +291,7 @@ const BillingPage = () => {
                               </button>
                             )}
                             <button type="button" onClick={() => handleDownload(inv)} className="btn btn-secondary btn-sm">
-                              <Download size={14} strokeWidth={1.5} />
+                              <Download size={16} strokeWidth={1.5} />
                               Receipt
                             </button>
                           </div>
@@ -302,12 +302,12 @@ const BillingPage = () => {
                         <tr className="bg-raised/60">
                           <td className="px-5 pb-4 pt-1" colSpan={6}>
                             {items.length === 0 ? (
-                              <p className="py-1 text-[13px] text-muted">This invoice has no line items.</p>
+                              <p className="py-1 text-sub text-muted">This invoice has no line items.</p>
                             ) : (
                               items.map((item) => (
                                 <div
                                   key={item.id}
-                                  className="flex items-baseline justify-between gap-4 border-b border-hairline py-2 text-[13px] last:border-b-0"
+                                  className="flex items-baseline justify-between gap-4 border-b border-hairline py-2 text-sub last:border-b-0"
                                 >
                                   <span className="text-ink">
                                     {item.description}
@@ -320,7 +320,7 @@ const BillingPage = () => {
                                 </div>
                               ))
                             )}
-                            {inv.notes && <p className="mt-2 text-[13px] text-muted">Note: {inv.notes}</p>}
+                            {inv.notes && <p className="mt-2 text-sub text-muted">Note: {inv.notes}</p>}
                           </td>
                         </tr>
                       )}

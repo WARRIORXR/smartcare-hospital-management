@@ -31,8 +31,8 @@ const Modal = ({ open, onClose, title, subtitle = null, size = 'sm', as: Heading
       >
         <div className="flex items-start justify-between gap-4 border-b border-hairline px-5 py-4">
           <div className="min-w-0">
-            <Heading className="text-base leading-6 font-semibold text-ink">{title}</Heading>
-            {subtitle && <p className="mt-0.5 text-[13px] leading-[18px] text-muted">{subtitle}</p>}
+            <Heading className="text-base leading-6 font-medium text-ink">{title}</Heading>
+            {subtitle && <p className="mt-0.5 text-sub text-muted">{subtitle}</p>}
           </div>
           <button
             type="button"

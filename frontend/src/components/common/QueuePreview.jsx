@@ -21,15 +21,15 @@ const QueuePreview = ({ className = '' }) => {
 
   return (
     <div
-      className={`relative h-[470px] overflow-hidden rounded-2xl bg-raised shadow-[inset_0_0_0_1px_var(--color-hairline)] sm:h-[500px] ${className}`}
+      className={`flex flex-col gap-4 overflow-hidden rounded-2xl bg-raised p-4 shadow-[inset_0_0_0_1px_var(--color-hairline)] sm:relative sm:block sm:h-[496px] sm:p-0 ${className}`}
       aria-label={t('qpAriaLabel')}
       role="img"
     >
       {/* Clinic queue board */}
-      <div className="absolute left-4 top-4 w-[260px] rounded-xl bg-card p-4 shadow-[inset_0_0_0_1px_var(--color-hairline),0_1px_2px_rgba(22,25,31,0.05)] sm:left-6 sm:top-6 sm:w-[300px]">
+      <div className="w-full rounded-xl bg-card p-4 shadow-[inset_0_0_0_1px_var(--color-hairline),0_1px_2px_rgba(31,27,22,0.05)] sm:absolute sm:left-6 sm:top-6 sm:w-[296px]">
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-medium text-muted">{t('qpBoardClinic')}</p>
-          <p className="flex items-center gap-1.5 text-xs text-faint">
+          <p className="flex shrink-0 items-center gap-1.5 text-xs text-faint">
             <span className="h-1.5 w-1.5 rounded-full bg-success" />
             {t('qpUpdated')}
           </p>
@@ -51,10 +51,10 @@ const QueuePreview = ({ className = '' }) => {
         </ul>
       </div>
 
-      {/* The patient's own token, set slightly askew like a slip on the desk */}
-      <div className="absolute bottom-4 right-3 rotate-[2deg] sm:bottom-6 sm:right-6">
+      {/* The patient's own token, stacked cleanly on mobile and angled on desktop */}
+      <div className="w-full sm:absolute sm:bottom-6 sm:right-6 sm:w-[340px] sm:rotate-[1.5deg]">
         <TokenTicket
-          className="w-[290px] sm:w-[340px]"
+          className="w-full"
           tokenCode="CAR-017"
           doctorName={t('qpDoctorDemo')}
           department={t('qpDeptDemo')}

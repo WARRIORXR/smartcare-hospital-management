@@ -10,6 +10,7 @@ import { useNavigate, Navigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { Maximize2, Printer, Star, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { useToast } from '../../context/ToastContext';
 import opdService from '../../services/opdService';
 import hospitalService from '../../services/hospitalService';
@@ -26,12 +27,11 @@ const STATUS_BADGE = {
   waiting: 'badge-accent',
   called: 'badge-success',
   in_progress: 'badge-success',
-  completed: 'badge-neutral',
-  admitted: 'badge-neutral',
-  skipped: 'badge-neutral',
+  completed: 'badge-success',
+  admitted: 'badge-accent',
+  skipped: 'badge-warning',
   cancelled: 'badge-danger',
 };
-const PRIORITY_BADGE = { emergency: ['Emergency', 'badge-danger'], senior_citizen: ['Senior citizen', 'badge-warning'] };
 // Assumes 15 minutes per patient when a doctor has not set an average.
 const DEFAULT_CONSULT_MINUTES = 15;
 
@@ -49,32 +49,19 @@ const roomLabel = (token) => {
 const whenLabel = (token) =>
   [formatDate(token.appointment_date), token.time_slot ? formatClock(token.time_slot) : null].filter(Boolean).join(', ');
 
-const ticketFacts = (token, ahead) => {
-  const when = whenLabel(token);
-  if (token.status === 'waiting') {
-    const wait = ahead * (token.avg_consult_minutes || DEFAULT_CONSULT_MINUTES);
-    return [
-      { label: 'Position', value: ahead === 0 ? 'You are next' : `${ahead} ahead` },
-      { label: 'Est. wait', value: `~${wait} min` },
-      { label: 'Date', value: when },
-    ];
-  }
-  if (token.status === 'called' || token.status === 'in_progress') {
-    return [
-      { label: 'Position', value: token.status === 'called' ? 'Being called' : 'With the doctor' },
-      { label: 'Where', value: roomLabel(token) || 'Clinic' },
-      { label: 'Date', value: when },
-    ];
-  }
-  return [
-    { label: 'Status', value: humanize(token.status) },
-    { label: 'Date', value: when },
-    { label: 'Queue no.', value: token.token_number ? `#${token.token_number}` : '—' },
-  ];
+const STATUS_KEY = {
+  waiting: 'portalStatusWaiting',
+  called: 'portalStatusCalled',
+  in_progress: 'portalStatusInProgress',
+  completed: 'portalStatusCompleted',
+  admitted: 'portalStatusAdmitted',
+  skipped: 'portalStatusSkipped',
+  cancelled: 'portalStatusCancelled',
 };
 
 const MyTokens = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { t, tDept } = useLanguage();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -93,6 +80,43 @@ const MyTokens = () => {
 
   const showAlert = useCallback((type, message) => showToast(message, type), [showToast]);
 
+  const statusText = (status) => (STATUS_KEY[status] ? t(STATUS_KEY[status]) : humanize(status));
+  const priorityLabel = (priority) => {
+    if (priority === 'emergency') return [t('portalPriorityEmergency'), 'badge-danger'];
+    if (priority === 'senior_citizen') return [t('portalPrioritySenior'), 'badge-warning'];
+    return null;
+  };
+
+  const ticketFacts = (token, ahead) => {
+    const when = whenLabel(token);
+    if (token.status === 'waiting') {
+      const wait = ahead * (token.avg_consult_minutes || DEFAULT_CONSULT_MINUTES);
+      return [
+        {
+          label: t('passesPositionLabel'),
+          value: ahead === 0 ? t('portalPositionYouAreNext') : t('portalPositionAhead', { n: ahead }),
+        },
+        { label: t('btEstWait'), value: t('portalEstWaitMins', { n: wait }) },
+        { label: t('portalFieldDate'), value: when },
+      ];
+    }
+    if (token.status === 'called' || token.status === 'in_progress') {
+      return [
+        {
+          label: t('passesPositionLabel'),
+          value: token.status === 'called' ? t('portalPositionBeingCalled') : t('passesWithDoctor'),
+        },
+        { label: t('passesWhereLabel'), value: roomLabel(token) || t('passesClinicFallback') },
+        { label: t('portalFieldDate'), value: when },
+      ];
+    }
+    return [
+      { label: t('passesFieldVisitType'), value: token.time_slot ? t('passesTypeAdvance') : t('passesTypeWalkIn') },
+      { label: t('portalFieldDate'), value: when },
+      { label: t('portalFieldQueueNo'), value: token.token_number ? `#${token.token_number}` : '—' },
+    ];
+  };
+
   // Only the first load reports a failure; a failed background refresh stays quiet
   const loadData = useCallback(
     async (notify = false) => {
@@ -101,12 +125,12 @@ const MyTokens = () => {
         setTokens(Array.isArray(tokenData) ? tokenData : tokenData?.results || []);
       } catch (err) {
         console.error('Failed to load patient tokens', err);
-        if (notify) showAlert('error', 'Could not load your tokens. Please try again.');
+        if (notify) showAlert('error', t('passesErrLoadTokens'));
       } finally {
         setLoading(false);
       }
     },
-    [showAlert]
+    [showAlert, t]
   );
 
   useEffect(() => {
@@ -136,12 +160,12 @@ const MyTokens = () => {
         rating: ratingVal,
         comment: ratingComment,
       });
-      showAlert('success', `Thanks. Your ${ratingVal}-star rating for ${ratingToken.doctor_name} is saved.`);
+      showAlert('success', t('passesThanksRating', { n: ratingVal, name: ratingToken.doctor_name }));
       setRatingToken(null);
       setRatingComment('');
       loadData();
     } catch (err) {
-      showAlert('error', apiErrorMessage(err, 'Could not save your rating.'));
+      showAlert('error', apiErrorMessage(err, t('passesErrSaveRating')));
     }
   };
 
@@ -151,16 +175,18 @@ const MyTokens = () => {
     if (!token) return;
     try {
       await opdService.cancelToken(token.id);
-      showAlert('success', `Token ${token.token_code} cancelled.`);
+      showAlert('success', t('passesTokenCancelled', { code: token.token_code }));
       loadData();
     } catch (err) {
       console.error(err);
-      showAlert('error', apiErrorMessage(err, 'Could not cancel the token.'));
+      showAlert('error', apiErrorMessage(err, t('passesErrCancelToken')));
     }
   };
 
-  const activeTokens = tokens.filter((t) => ACTIVE_STATUSES.includes(t.status));
-  const pastTokens = tokens.filter((t) => t.status === 'completed' || t.status === 'cancelled' || t.status === 'skipped' || t.status === 'admitted');
+  const activeTokens = tokens.filter((tk) => ACTIVE_STATUSES.includes(tk.status));
+  const pastTokens = tokens.filter(
+    (tk) => tk.status === 'completed' || tk.status === 'cancelled' || tk.status === 'skipped' || tk.status === 'admitted'
+  );
   const filteredTokens = filter === 'active' ? activeTokens : filter === 'history' ? pastTokens : tokens;
 
   // Active passes first, then the most recent visits.
@@ -172,24 +198,24 @@ const MyTokens = () => {
   });
 
   const tabs = [
-    ['all', 'All', tokens.length],
-    ['active', 'Active', activeTokens.length],
-    ['history', 'Past', pastTokens.length],
+    ['all', t('passesTabAll'), tokens.length],
+    ['active', t('passesTabActive'), activeTokens.length],
+    ['history', t('passesTabPast'), pastTokens.length],
   ];
 
   return (
-    <div className="page py-8 space-y-6">
+    <div className="page space-y-6 py-8">
       <div className="page-header">
         <div>
-          <h1 className="page-title">My passes</h1>
-          <p className="page-desc">Show your QR code at the clinic door when your number is called.</p>
+          <h1 className="page-title">{t('passesTitle')}</h1>
+          <p className="page-desc">{t('passesDesc')}</p>
         </div>
         <div className="page-actions">
           <button type="button" onClick={() => navigate('/records')} className="btn btn-secondary">
-            Records
+            {t('passesBtnRecords')}
           </button>
           <button type="button" onClick={() => navigate('/patient/book-token')} className="btn btn-primary">
-            Book a token
+            {t('passesBtnBookToken')}
           </button>
         </div>
       </div>
@@ -211,20 +237,20 @@ const MyTokens = () => {
       </div>
 
       {loading ? (
-        <PageLoader label="Loading your passes" />
+        <PageLoader label={t('passesLoading')} />
       ) : ordered.length === 0 ? (
         <div className="card empty-state">
-          <h2 className="text-base font-semibold text-ink">No tokens to show</h2>
-          <p className="mt-1 text-[13px]">Book a same-day token or an advance slot to get a pass.</p>
+          <h2 className="text-base font-medium text-ink">{t('passesEmptyTitle')}</h2>
+          <p className="mt-1 text-sub">{t('passesEmptyText')}</p>
           <button type="button" onClick={() => navigate('/patient/book-token')} className="btn btn-primary mt-4">
-            Book a token
+            {t('passesBtnBookToken')}
           </button>
         </div>
       ) : (
         <ul className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {ordered.map((token) => {
             const ahead = token.tokens_ahead !== undefined ? token.tokens_ahead : Math.max(0, (token.queue_position || 1) - 1);
-            const priority = PRIORITY_BADGE[token.priority];
+            const priority = priorityLabel(token.priority);
             const canRate = (token.status === 'completed' || token.status === 'admitted') && !token.has_feedback;
             return (
               <li key={token.id} className="space-y-3">
@@ -232,13 +258,15 @@ const MyTokens = () => {
                   className="w-full max-w-[460px]"
                   tokenCode={token.token_code}
                   doctorName={token.doctor_name}
-                  department={token.department_name}
+                  department={tDept(token.department_name)}
                   roomNumber={roomLabel(token)}
                   qrValue={qrPayloadFor(token)}
                   notchColor="var(--color-page)"
                   badge={
                     <span className="flex flex-wrap gap-1.5">
-                      <span className={`badge ${STATUS_BADGE[token.status] || 'badge-neutral'}`}>{humanize(token.status)}</span>
+                      <span className={`badge ${STATUS_BADGE[token.status] || 'badge-neutral'}`}>
+                        {statusText(token.status)}
+                      </span>
                       {priority && <span className={`badge ${priority[1]}`}>{priority[0]}</span>}
                     </span>
                   }
@@ -246,27 +274,27 @@ const MyTokens = () => {
                 />
 
                 {token.status === 'called' && (
-                  <p className="rounded-lg bg-cobalt-tint px-3.5 py-2.5 text-[13px] leading-[18px] text-ink">
-                    Go to {roomLabel(token) || 'the clinic'}. The doctor has called your number.
+                  <p className="rounded-lg bg-cobalt-tint px-3.5 py-2.5 text-sub text-ink">
+                    {t('portalGoToClinic', { room: roomLabel(token) || t('passesClinicFallback') })}
                   </p>
                 )}
 
                 {token.active_admission && (
-                  <p className="rounded-lg bg-raised px-3.5 py-2.5 text-[13px] leading-[18px] text-ink">
-                    Admitted to {token.active_admission.ward_name}, bed {token.active_admission.bed_number}
+                  <p className="rounded-lg bg-raised px-3.5 py-2.5 text-sub text-ink">
+                    {t('portalAdmittedTo', { ward: token.active_admission.ward_name, bed: token.active_admission.bed_number })}
                   </p>
                 )}
 
                 {token.symptoms && (
-                  <p className="text-[13px] leading-[18px] text-muted">
-                    <span className="text-ink">Reason:</span> {token.symptoms}
+                  <p className="text-sub text-muted">
+                    <span className="text-ink">{t('portalFieldReason')}</span> {token.symptoms}
                   </p>
                 )}
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" onClick={() => setEnlargedToken(token)} className="btn btn-secondary">
                     <Maximize2 size={16} strokeWidth={1.5} />
-                    Show QR
+                    {t('passesBtnShowQR')}
                   </button>
                   {token.patient && (
                     <button
@@ -277,12 +305,12 @@ const MyTokens = () => {
                       }}
                       className="btn btn-secondary"
                     >
-                      Care journey
+                      {t('passesBtnCareJourney')}
                     </button>
                   )}
                   {token.status === 'waiting' && (
                     <button type="button" onClick={() => setCancelTarget(token)} className="btn btn-danger-quiet">
-                      Cancel token
+                      {t('passesBtnCancelToken')}
                     </button>
                   )}
                   {canRate && (
@@ -295,7 +323,7 @@ const MyTokens = () => {
                       className="btn btn-secondary"
                     >
                       <Star size={16} strokeWidth={1.5} />
-                      Rate visit
+                      {t('passesBtnRateVisit')}
                     </button>
                   )}
                 </div>
@@ -318,37 +346,39 @@ const MyTokens = () => {
             >
               <X size={16} strokeWidth={1.5} />
             </button>
-            <p className="text-xs text-faint">SmartCare Hospital · OPD token</p>
+            <p className="text-xs text-faint">{t('qpTicketHeader')}</p>
             <p className="token-code mt-1 text-5xl text-ink">{enlargedToken.token_code}</p>
-            <span className={`badge mt-2 ${STATUS_BADGE[enlargedToken.status] || 'badge-neutral'}`}>{humanize(enlargedToken.status)}</span>
+            <span className={`badge mt-2 ${STATUS_BADGE[enlargedToken.status] || 'badge-neutral'}`}>
+              {statusText(enlargedToken.status)}
+            </span>
 
-            <div className="mt-4 inline-block rounded-xl bg-card p-3 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
+            <div className="mt-4 inline-block rounded-xl bg-white p-3 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
               <QRCodeSVG value={qrPayloadFor(enlargedToken)} size={200} level="H" />
             </div>
-            <p className="mt-2 text-xs text-faint">Scan this at the clinic door to check in</p>
+            <p className="mt-2 text-xs text-faint">{t('passesScanCheckIn')}</p>
 
-            <dl className="mt-4 space-y-1.5 rounded-lg bg-raised p-3 text-left text-[13px]">
+            <dl className="mt-4 space-y-1.5 rounded-lg bg-raised p-3 text-left text-sub">
               <div className="flex justify-between gap-3">
-                <dt className="text-muted">Doctor</dt>
+                <dt className="text-muted">{t('passesFieldDoctor')}</dt>
                 <dd className="text-ink">{enlargedToken.doctor_name}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-muted">Room</dt>
+                <dt className="text-muted">{t('passesFieldRoom')}</dt>
                 <dd className="text-ink">{roomLabel(enlargedToken) || '—'}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-muted">Date</dt>
+                <dt className="text-muted">{t('passesFieldDate')}</dt>
                 <dd className="text-ink">{whenLabel(enlargedToken)}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-muted">Priority</dt>
-                <dd className="text-ink">{PRIORITY_BADGE[enlargedToken.priority]?.[0] || 'Normal'}</dd>
+                <dt className="text-muted">{t('passesFieldPriority')}</dt>
+                <dd className="text-ink">{priorityLabel(enlargedToken.priority)?.[0] || t('portalPriorityNormal')}</dd>
               </div>
             </dl>
 
             <button type="button" onClick={() => window.print()} className="print-hidden btn btn-primary mt-4 w-full">
               <Printer size={16} strokeWidth={1.5} />
-              Print pass
+              {t('passesPrintPass')}
             </button>
           </div>
         </div>
@@ -362,9 +392,9 @@ const MyTokens = () => {
 
       <ConfirmDialog
         open={Boolean(cancelTarget)}
-        title="Cancel this token?"
-        message={cancelTarget ? `Token ${cancelTarget.token_code} will be cancelled. To be seen, you will need a new token.` : ''}
-        confirmLabel="Cancel token"
+        title={t('passesCancelTitle')}
+        message={cancelTarget ? t('passesCancelMessage', { code: cancelTarget.token_code }) : ''}
+        confirmLabel={t('passesCancelConfirm')}
         danger
         onCancel={() => setCancelTarget(null)}
         onConfirm={confirmCancel}
@@ -372,18 +402,18 @@ const MyTokens = () => {
 
       {/* Rate the visit */}
       {ratingToken && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Rate your visit">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={t('passesRateTitle')}>
           <div className="absolute inset-0 bg-ink/40" onClick={() => setRatingToken(null)} />
           <form onSubmit={handleSubmitRating} className="card relative w-full max-w-md space-y-4 p-5">
             <div>
-              <h2 className="text-base font-semibold text-ink">Rate your visit</h2>
-              <p className="mt-0.5 text-[13px] text-muted">
+              <h2 className="text-base font-medium text-ink">{t('passesRateTitle')}</h2>
+              <p className="mt-0.5 text-sub text-muted">
                 {ratingToken.doctor_name} · <span className="font-mono text-ink">{ratingToken.token_code}</span>
               </p>
             </div>
 
             <div>
-              <p className="label">Rating</p>
+              <p className="label">{t('passesFieldRating')}</p>
               <div className="flex gap-1.5">
                 {[1, 2, 3, 4, 5].map((num) => (
                   <button
@@ -405,23 +435,23 @@ const MyTokens = () => {
             </div>
 
             <div>
-              <label htmlFor="ratingComment" className="label">Comment (optional)</label>
+              <label htmlFor="ratingComment" className="label">{t('passesFieldComment')}</label>
               <textarea
                 id="ratingComment"
                 rows={3}
                 value={ratingComment}
                 onChange={(e) => setRatingComment(e.target.value)}
-                placeholder="How was the consultation?"
+                placeholder={t('passesPlaceholderComment')}
                 className="input resize-none"
               />
             </div>
 
             <div className="flex justify-end gap-2 border-t border-hairline pt-4">
               <button type="button" onClick={() => setRatingToken(null)} className="btn btn-secondary">
-                Cancel
+                {t('passesBtnRatingCancel')}
               </button>
               <button type="submit" className="btn btn-primary">
-                Submit rating
+                {t('passesBtnRatingSubmit')}
               </button>
             </div>
           </form>

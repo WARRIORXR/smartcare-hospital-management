@@ -148,7 +148,7 @@ const Login = () => {
         </Link>
 
         <div className="hidden w-full lg:block">
-          <h2 className="text-2xl font-semibold tracking-[-0.02em] text-ink">{t('authHeroTitle')}</h2>
+          <h2 className="text-2xl font-medium tracking-[-0.015em] text-ink">{t('authHeroTitle')}</h2>
           <p className="mt-1 text-sm text-muted">
             {t('authHeroText')}
           </p>
@@ -156,12 +156,12 @@ const Login = () => {
         </div>
 
         {IS_DEMO_MODE ? (
-          <div className="flex items-start gap-3 rounded-lg bg-warning-tint px-4 py-3 text-xs leading-[18px] text-ink">
+          <div className="flex items-start gap-3 rounded-lg bg-warning-tint px-4 py-3 text-xs text-ink">
             <TriangleAlert size={16} strokeWidth={1.5} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
             <span>{t('sandboxNotice')}</span>
           </div>
         ) : (
-          <p className="text-xs leading-[18px] text-faint">{t('authStaffNotice')}</p>
+          <p className="text-xs text-faint">{t('authStaffNotice')}</p>
         )}
       </aside>
 
@@ -179,7 +179,7 @@ const Login = () => {
         </div>
 
         <div className="mx-auto my-auto w-full max-w-[400px] py-10">
-          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">{t('signIn')}</h1>
+          <h1 className="text-2xl font-medium tracking-[-0.015em] text-ink">{t('signIn')}</h1>
           <p className="mt-1 text-sm text-muted">
             {IS_DEMO_MODE ? t('authDemoSubtitle') : t('authDirectSubtitle')}
           </p>
@@ -187,7 +187,7 @@ const Login = () => {
           {IS_DEMO_MODE && (
             <div className="mt-5">
               <p className="label-meta">{t('authDemoAccounts')}</p>
-              <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-xl bg-raised p-1 sm:grid-cols-4" role="group" aria-label={t('authDemoAccounts')}>
                 {SANDBOX_ROLES.map((role) => {
                   const selected = activeRole === role.id;
                   return (
@@ -196,10 +196,10 @@ const Login = () => {
                       type="button"
                       onClick={() => handleSelectRole(role)}
                       aria-pressed={selected}
-                      className={`flex h-10 items-center justify-center rounded-lg px-2 text-sm font-medium transition-colors cursor-pointer ${
+                      className={`flex h-9 items-center justify-center rounded-lg px-2 text-sub font-medium transition-colors cursor-pointer ${
                         selected
-                          ? 'bg-cobalt-tint text-cobalt shadow-[inset_0_0_0_1px_var(--color-accent)]'
-                          : 'text-muted hover:bg-raised hover:text-ink'
+                          ? 'bg-card text-cobalt shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]'
+                          : 'text-muted hover:text-ink'
                       }`}
                     >
                       {t(role.labelKey)}
@@ -208,14 +208,14 @@ const Login = () => {
                 })}
               </div>
               {currentRoleInfo && (
-                <p className="mt-2 text-xs leading-[18px] text-faint">{t(currentRoleInfo.descKey)}</p>
+                <p className="mt-2 text-xs text-faint">{t(currentRoleInfo.descKey)}</p>
               )}
             </div>
           )}
 
           <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
             {error && (
-              <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sm leading-[18px] text-danger">
+              <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sub text-danger">
                 {error}
               </div>
             )}

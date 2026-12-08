@@ -337,21 +337,21 @@ const GenerateInvoicePage = () => {
           {/* Estimate */}
           <aside className="card space-y-4 p-5 lg:sticky lg:top-24">
             <div>
-              <h2 className="text-sm font-semibold text-ink">Estimate</h2>
-              <p className="mt-0.5 text-[13px] leading-[18px] text-muted">
+              <h2 className="text-sm font-medium text-ink">Estimate</h2>
+              <p className="mt-0.5 text-sub text-muted">
                 The final total is set when the invoice is created.
               </p>
             </div>
 
             <div className="raised-box p-3.5">
               <p className="text-sm font-medium text-ink">{patientLabel || 'No patient selected'}</p>
-              <p className="mt-0.5 text-[13px] text-muted">
+              <p className="mt-0.5 text-sub text-muted">
                 {selectedPatient ? selectedPatient.patient_id : ''}
                 {selectedToken ? ` · token ${selectedToken.token_code} · ${selectedToken.doctor_name}` : ''}
               </p>
             </div>
 
-            <ul className="space-y-2 text-[13px]">
+            <ul className="space-y-2 text-sub">
               {selectedToken && (
                 <li className="flex items-baseline justify-between gap-4">
                   <span className="text-ink">Consultation</span>
@@ -377,7 +377,7 @@ const GenerateInvoicePage = () => {
             </ul>
 
             {discountVal > 0 && (
-              <div className="flex items-baseline justify-between gap-4 text-[13px]">
+              <div className="flex items-baseline justify-between gap-4 text-sub">
                 <span className="text-muted">Discount</span>
                 <span className="text-muted">− {formatMoney(discountVal)}</span>
               </div>
@@ -385,7 +385,7 @@ const GenerateInvoicePage = () => {
 
             <div className="flex items-baseline justify-between gap-4 border-t border-hairline pt-3">
               <span className="text-sm font-medium text-ink">Estimated total</span>
-              <span className="text-2xl leading-8 font-semibold text-ink">{formatMoney(estimatedTotal)}</span>
+              <span className="text-2xl font-medium text-ink">{formatMoney(estimatedTotal)}</span>
             </div>
 
             <p className="field-hint">Ward charges for an admitted patient are added when the invoice is created.</p>

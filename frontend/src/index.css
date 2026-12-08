@@ -1,7 +1,7 @@
 /* src/index.css
    ---------------
    SmartCare Hospital design system.
-   Neutral surfaces, three text roles, one accent, toned semantic colours.
+   Warm paper surfaces, three ink roles, cobalt accent, toned semantic colours.
 */
 
 @tailwind base;
@@ -9,20 +9,29 @@
 @tailwind utilities;
 
 :root {
-  --color-page: #F4F5F7;
-  --color-card: #FFFFFF;
-  --color-raised: #EEF0F3;
-  --color-hairline: #E4E6EA;
-  --color-hairline-strong: #CBCFD6;
-  --color-ink: #16191F;
-  --color-muted: #4A5261;
-  --color-faint: #646C7B;
+  --color-page: #F7F4EE;
+  --color-card: #FDFBF7;
+  --color-raised: #EFEAE0;
+  --color-hairline: #E5DFD3;
+  --color-hairline-strong: #CFC7B9;
+  --color-ink: #1F1B16;
+  --color-muted: #5A5147;
+  --color-faint: #6E655A;
   --color-accent: #1453D6;
   --color-accent-hover: #0F44B5;
-  --color-accent-tint: #EDF2FD;
-  --color-success: #0D7A5F;
+  --color-accent-tint: #ECF1FC;
+  --color-success: #157A54;
   --color-warning: #B45309;
-  --color-danger: #C82333;
+  --color-danger: #C42430;
+  --color-danger-line: #EFC7CA;
+  /* Warm dark ramp for the waiting-lounge TV board */
+  --color-dark-page: #161513;
+  --color-dark-card: #1C1A18;
+  --color-dark-raised: #262421;
+  --color-dark-hairline: rgba(239, 233, 222, 0.1);
+  --color-dark-ink: #EFE9DE;
+  --color-dark-muted: #AAA398;
+  --color-dark-faint: #8A847A;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --radius-control: 8px;
   --radius-card: 12px;
@@ -41,10 +50,10 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Headings take the colour of their surface, so dark panels keep their own text colour. */
+  /* Headings rely on scale and ink contrast, keeping weight at 500. */
   h1, h2, h3, h4 {
     color: inherit;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   /* Keyboard focus is always visible unless a control draws its own. */
@@ -81,7 +90,7 @@
   }
 
   .page-title {
-    @apply text-2xl lg:text-[28px] lg:leading-9 font-semibold text-ink;
+    @apply text-2xl lg:text-3xl font-medium text-ink;
   }
 
   .page-desc {
@@ -96,8 +105,8 @@
   .btn {
     @apply inline-flex items-center justify-center gap-2 rounded-lg font-medium text-sm cursor-pointer select-none whitespace-nowrap;
     min-height: 36px;
-    padding: 0 12px;
-    transition-property: color, background-color, border-color, box-shadow;
+    padding: 0 16px;
+    transition-property: color, background-color, border-color, box-shadow, transform;
     transition-duration: 160ms;
     transition-timing-function: var(--ease-out);
   }
@@ -110,7 +119,7 @@
   }
   .btn-sm {
     min-height: 32px;
-    padding: 0 10px;
+    padding: 0 12px;
     font-size: 13px;
   }
   .btn-lg {
@@ -121,6 +130,7 @@
 
   .btn-primary {
     @apply bg-cobalt text-white;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn-primary:hover:not(:disabled) {
     @apply bg-cobalt-hover;
@@ -172,7 +182,7 @@
 
   /* ---------- Forms ---------- */
   .label {
-    @apply block mb-1.5 text-[13px] leading-[18px] font-medium text-muted;
+    @apply block mb-1.5 text-sub leading-5 font-medium text-muted;
   }
 
   .input {
@@ -205,8 +215,12 @@
   select.input {
     -webkit-appearance: none;
     appearance: none;
-    padding-right: 36px;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23646C7B' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    padding: 0 36px 0 12px;
+    line-height: 40px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236E655A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 10px center;
   }
@@ -226,7 +240,7 @@
     transition-timing-function: var(--ease-out);
   }
   .card-hover:hover {
-    box-shadow: inset 0 0 0 1px var(--color-hairline-strong), 0 1px 2px rgba(22, 25, 31, 0.05);
+    box-shadow: inset 0 0 0 1px var(--color-hairline-strong), 0 1px 2px rgba(31, 27, 22, 0.05);
   }
 
   .card-header {
@@ -234,7 +248,7 @@
   }
 
   .card-title {
-    @apply text-sm font-semibold text-ink;
+    @apply text-sm font-medium text-ink;
   }
 
   .raised-box {
@@ -262,11 +276,11 @@
     @apply bg-card p-4;
   }
   .stat-label {
-    @apply text-[13px] leading-[18px] text-muted;
+    @apply text-sub text-muted;
   }
   .stat-value {
-    @apply mt-1 text-[28px] leading-9 font-medium text-ink;
-    letter-spacing: -0.02em;
+    @apply mt-1 text-3xl font-medium text-ink;
+    font-variant-numeric: tabular-nums;
   }
   .stat-hint {
     @apply mt-1 text-xs text-faint;
@@ -300,7 +314,7 @@
 
   /* ---------- Notice banners ---------- */
   .alert {
-    @apply flex items-start gap-2.5 rounded-lg px-3.5 py-2.5 text-[13px] leading-[18px] text-ink;
+    @apply flex items-start gap-2.5 rounded-lg px-4 py-3 text-sub text-ink;
   }
   .alert-accent {
     @apply bg-cobalt-tint;
@@ -333,7 +347,7 @@
     @apply scroll-x flex gap-1 border-b border-hairline;
   }
   .tab {
-    @apply -mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 text-[13px] font-medium whitespace-nowrap text-muted transition-colors cursor-pointer;
+    @apply -mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 text-sub font-medium whitespace-nowrap text-muted transition-colors cursor-pointer;
   }
   .tab:disabled {
     opacity: 0.45;
@@ -347,7 +361,7 @@
   }
 
   .seg {
-    @apply flex h-9 items-center justify-center rounded-lg border border-hairline-strong bg-card px-3 text-[13px] font-medium text-muted transition-colors cursor-pointer;
+    @apply flex h-9 items-center justify-center rounded-lg border border-hairline-strong bg-card px-3 text-sub font-medium text-muted transition-colors cursor-pointer;
     transition-duration: 160ms;
     transition-timing-function: var(--ease-out);
   }
@@ -366,10 +380,10 @@
   }
 
   .field-hint {
-    @apply mt-1.5 text-[13px] leading-[18px] text-faint;
+    @apply mt-1.5 text-sub text-faint;
   }
   .field-error {
-    @apply mt-1.5 text-[13px] leading-[18px] text-danger;
+    @apply mt-1.5 text-sub text-danger;
   }
 
   /* ---------- Tables ---------- */
@@ -377,7 +391,7 @@
     @apply px-3 py-2.5 text-left text-xs font-medium text-muted border-b border-hairline whitespace-nowrap;
   }
   .td {
-    @apply px-3 py-3 text-[13px] leading-[18px] text-ink border-b border-hairline align-middle;
+    @apply px-3 py-3 text-sub text-ink border-b border-hairline align-middle;
   }
   tbody tr:last-child .td {
     border-bottom-width: 0;

@@ -138,7 +138,7 @@ const ReceptionDashboard = () => {
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
         {/* Issue a walk-in token */}
         <form onSubmit={handleIssueToken} className="card space-y-4 p-5">
-          <h2 className="text-sm font-semibold text-ink">Issue a walk-in token</h2>
+          <h2 className="text-sm font-medium text-ink">Issue a walk-in token</h2>
 
           <div>
             <label htmlFor="walkin-patient" className="label">Patient</label>
@@ -187,7 +187,7 @@ const ReceptionDashboard = () => {
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setFormData({ ...formData, priority: opt.id })}
-                    className={`h-9 rounded-lg border text-[13px] font-medium transition-colors cursor-pointer ${
+                    className={`h-9 rounded-lg border text-sub font-medium transition-colors cursor-pointer ${
                       selected
                         ? 'border-cobalt bg-cobalt-tint text-cobalt'
                         : 'border-hairline-strong bg-card text-muted hover:text-ink'
@@ -228,12 +228,12 @@ const ReceptionDashboard = () => {
             <PageLoader label="Loading today's tokens" />
           ) : tokens.length === 0 ? (
             <div className="empty-state">
-              <h3 className="text-base font-semibold text-ink">No tokens issued yet today</h3>
-              <p className="mt-1 text-[13px]">Tokens issued at the desk appear here.</p>
+              <h3 className="text-base font-medium text-ink">No tokens issued yet today</h3>
+              <p className="mt-1 text-sub">Tokens issued at the desk appear here</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-sub">
                 <thead>
                   <tr>
                     <th scope="col" className="th">Token</th>
@@ -265,7 +265,7 @@ const ReceptionDashboard = () => {
                           <button
                             type="button"
                             onClick={() => navigate(`/billing?patient=${tok.patient}&token=${tok.id}&new=1`)}
-                            className="cursor-pointer text-[13px] font-medium text-cobalt hover:underline"
+                            className="cursor-pointer text-sub font-medium text-cobalt hover:underline"
                           >
                             Invoice
                           </button>

@@ -13,7 +13,7 @@ const DATE_TIME = new Intl.DateTimeFormat('en-IN', {
   minute: '2-digit',
 });
 const WEEKDAY = new Intl.DateTimeFormat('en-IN', { weekday: 'short' });
-const MONEY = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+const MONEY = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
 const safe = (formatter, value) => {
   if (value === null || value === undefined || value === '') return '—';

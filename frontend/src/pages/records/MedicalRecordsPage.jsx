@@ -176,8 +176,8 @@ const MedicalRecordsPage = () => {
         <PageLoader label="Loading medical records" />
       ) : filtered.length === 0 ? (
         <div className="card empty-state">
-          <h3 className="text-base font-semibold text-ink">{records.length === 0 ? 'No records yet' : 'No records match'}</h3>
-          <p className="mt-1 text-[13px]">
+          <h3 className="text-base font-medium text-ink">{records.length === 0 ? 'No records yet' : 'No records match'}</h3>
+          <p className="mt-1 text-sub">
             {records.length === 0
               ? isClinician
                 ? 'Records you write appear here.'
@@ -198,8 +198,8 @@ const MedicalRecordsPage = () => {
                   <span className="text-[13px] text-muted">{rec.created_at ? formatDate(rec.created_at) : ''}</span>
                 </div>
 
-                <h2 className="mt-3 text-base font-semibold text-ink">{rec.title}</h2>
-                <p className="mt-0.5 text-[13px] text-muted">
+                <h2 className="mt-3 text-base font-medium text-ink">{rec.title}</h2>
+                <p className="mt-0.5 text-sub text-muted">
                   {isClinician && (
                     <>
                       <span className="text-ink">{rec.patient_name}</span>
@@ -215,14 +215,14 @@ const MedicalRecordsPage = () => {
                     <span className="text-muted">Diagnosis</span> {rec.diagnosis}
                   </p>
                 )}
-                {rec.visit_notes && <p className="mt-2 text-[13px] leading-[18px] text-muted">{rec.visit_notes}</p>}
+                {rec.visit_notes && <p className="mt-2 text-sub text-muted">{rec.visit_notes}</p>}
 
                 {items.length > 0 && (
                   <dl className="mt-3 space-y-1.5 border-t border-hairline pt-3">
                     {items.map((item, i) => (
                       <div key={i} className="flex items-baseline justify-between gap-4 text-sm">
                         <dt className="font-medium text-ink">{item.medicine}</dt>
-                        <dd className="shrink-0 text-right text-[13px] text-muted">
+                        <dd className="shrink-0 text-right text-sub text-muted">
                           {[item.dosage, item.frequency, item.duration].filter(Boolean).join(' · ')}
                         </dd>
                       </div>
@@ -240,7 +240,7 @@ const MedicalRecordsPage = () => {
                           onClick={() => downloadReport(rec)}
                           className="btn btn-secondary btn-sm"
                         >
-                          <Download size={14} strokeWidth={1.5} />
+                          <Download size={16} strokeWidth={1.5} />
                           <span className="max-w-[180px] truncate">{rec.attachment_name || 'Report'}</span>
                         </button>
                       )}

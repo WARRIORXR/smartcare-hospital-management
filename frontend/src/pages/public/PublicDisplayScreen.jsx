@@ -20,7 +20,7 @@ import { formatDate, formatClock, humanize } from '../../utils/format';
 const CLOCK = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 const CONTROL =
-  'flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/10 px-3 text-[13px] font-medium transition-colors';
+  'flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/10 px-3 text-sub font-medium transition-colors';
 
 // Room numbers arrive as "Room 101" or "101"; show either as "Room 101".
 const roomLabel = (value) => {
@@ -145,24 +145,24 @@ const PublicDisplayScreen = () => {
   const selectedId = doctorId || activeDoctorId;
 
   return (
-    <div className="flex flex-1 flex-col justify-between bg-[#141416] text-[#F2F3F5]">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 px-6 py-4 sm:px-10">
+    <div className="flex flex-1 flex-col justify-between bg-[var(--color-dark-page)] text-[var(--color-dark-ink)]">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--color-dark-hairline)] px-6 py-4 sm:px-10">
         <div>
-          <p className="text-xl font-semibold sm:text-2xl">SmartCare Hospital</p>
-          <p className="mt-0.5 text-sm text-[#A3A6AE]">
+          <p className="text-xl font-medium sm:text-2xl">SmartCare Hospital</p>
+          <p className="mt-0.5 text-sm text-[var(--color-dark-muted)]">
             {[doctor?.department || 'Outpatient department', doctor?.name].filter(Boolean).join(' · ')}
           </p>
         </div>
 
         <div className="flex items-center gap-6">
           <div className="text-right">
-            <p className="text-sm text-[#A3A6AE]">Room</p>
+            <p className="text-sm text-[var(--color-dark-muted)]">Room</p>
             <p className="text-xl font-medium sm:text-2xl">{room || '—'}</p>
           </div>
 
-          <div className="hidden border-l border-white/10 pl-6 text-right sm:block">
+          <div className="hidden border-l border-[var(--color-dark-hairline)] pl-6 text-right sm:block">
             <p className="font-mono text-2xl sm:text-3xl">{currentTime}</p>
-            <p className="text-sm text-[#7C808A]">{displayData?.server_date || formatDate(serverFallbackDate)}</p>
+            <p className="text-sm text-[var(--color-dark-faint)]">{displayData?.server_date || formatDate(serverFallbackDate)}</p>
           </div>
 
           <div className="flex items-center gap-2">
@@ -170,7 +170,7 @@ const PublicDisplayScreen = () => {
               type="button"
               onClick={() => navigate(getDashboardPath(user?.role))}
               title="Back to portal"
-              className={`${CONTROL} text-[#A3A6AE] hover:text-white`}
+              className={`${CONTROL} text-[var(--color-dark-muted)] hover:text-[var(--color-dark-ink)]`}
             >
               <ArrowLeft size={16} strokeWidth={1.5} />
               Back
@@ -180,12 +180,21 @@ const PublicDisplayScreen = () => {
               onClick={() => setSoundEnabled(!soundEnabled)}
               aria-pressed={soundEnabled}
               title={soundEnabled ? 'Voice announcements are on' : 'Turn voice announcements on'}
-              className={`${CONTROL} ${soundEnabled ? 'bg-[#F2F3F5] text-[#141416]' : 'text-[#A3A6AE] hover:text-white'}`}
+              className={`${CONTROL} ${
+                soundEnabled
+                  ? 'bg-[var(--color-dark-ink)] text-[var(--color-dark-page)]'
+                  : 'text-[var(--color-dark-muted)] hover:text-[var(--color-dark-ink)]'
+              }`}
             >
               {soundEnabled ? <Volume2 size={16} strokeWidth={1.5} /> : <VolumeX size={16} strokeWidth={1.5} />}
               {soundEnabled ? 'Voice on' : 'Muted'}
             </button>
-            <button type="button" onClick={toggleFullscreen} title="Full screen for the lounge TV" className={`${CONTROL} text-[#A3A6AE] hover:text-white`}>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              title="Full screen for the lounge TV"
+              className={`${CONTROL} text-[var(--color-dark-muted)] hover:text-[var(--color-dark-ink)]`}
+            >
               <Maximize2 size={16} strokeWidth={1.5} />
               Full screen
             </button>
@@ -194,8 +203,8 @@ const PublicDisplayScreen = () => {
       </header>
 
       {doctors.length > 1 && (
-        <div className="scroll-x flex items-center gap-3 border-b border-white/10 px-6 py-2.5 sm:px-10">
-          <span className="shrink-0 text-sm text-[#7C808A]">Clinic</span>
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-dark-hairline)] px-6 py-2.5 sm:px-10">
+          <span className="shrink-0 text-sm text-[var(--color-dark-faint)]">Clinic</span>
           {doctors.map((d) => {
             const id = d.id.toString();
             const active = selectedId === id;
@@ -208,8 +217,10 @@ const PublicDisplayScreen = () => {
                   navigate(`/display/${d.id}`);
                 }}
                 aria-pressed={active}
-                className={`h-8 shrink-0 cursor-pointer rounded-md px-3 text-[13px] font-medium whitespace-nowrap transition-colors ${
-                  active ? 'bg-[#F2F3F5] text-[#141416]' : 'text-[#A3A6AE] hover:bg-white/10 hover:text-white'
+                className={`h-8 shrink-0 cursor-pointer rounded-md px-3 text-sub font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-[var(--color-dark-ink)] text-[var(--color-dark-page)]'
+                    : 'text-[var(--color-dark-muted)] hover:bg-white/10 hover:text-[var(--color-dark-ink)]'
                 }`}
               >
                 {d.doctor_name}
@@ -222,16 +233,16 @@ const PublicDisplayScreen = () => {
 
       {displayError ? (
         <main className="flex flex-1 items-center justify-center p-8">
-          <div className="w-full max-w-md rounded-2xl bg-[#1B1D21] p-8 text-center">
-            <h2 className="text-xl font-semibold">This display is unavailable</h2>
-            <p className="mt-2 text-sm text-[#A3A6AE]">{displayError}</p>
+          <div className="w-full max-w-md rounded-2xl bg-[var(--color-dark-card)] p-8 text-center">
+            <h2 className="text-xl font-medium">This display is unavailable</h2>
+            <p className="mt-2 text-sm text-[var(--color-dark-muted)]">{displayError}</p>
             <button
               type="button"
               onClick={() => {
                 setDisplayError(null);
                 navigate('/display');
               }}
-              className="mt-5 inline-flex h-9 cursor-pointer items-center rounded-lg bg-[#F2F3F5] px-3 text-[13px] font-medium text-[#141416]"
+              className="mt-5 inline-flex h-9 cursor-pointer items-center rounded-lg bg-[var(--color-dark-ink)] px-4 text-sub font-medium text-[var(--color-dark-page)]"
             >
               Open the default clinic display
             </button>
@@ -240,65 +251,72 @@ const PublicDisplayScreen = () => {
       ) : (
         <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 items-stretch gap-6 p-6 sm:p-10 lg:grid-cols-12">
           {/* The token being served */}
-          <section className="flex flex-col justify-between rounded-2xl bg-[#1B1D21] p-8 sm:p-10 lg:col-span-7">
+          <section className="flex flex-col justify-between rounded-2xl border border-[var(--color-dark-hairline)] bg-[var(--color-dark-card)] p-8 sm:p-10 lg:col-span-7">
             <div className="flex items-center justify-between">
-              <p className="text-base text-[#A3A6AE]">Now serving</p>
+              <p className="flex items-center gap-2 text-base text-[var(--color-dark-muted)]">
+                <span className="h-2 w-2 rounded-full bg-cobalt" aria-hidden="true" />
+                Now serving
+              </p>
               {nowServing && nowServing.priority && nowServing.priority !== 'normal' && (
-                <span className="rounded-md border border-white/15 px-2 py-0.5 text-sm text-[#F2F3F5]">
+                <span className="rounded-md border border-[var(--color-dark-hairline)] px-2 py-0.5 text-sm text-[var(--color-dark-ink)]">
                   {humanize(nowServing.priority)}
                 </span>
               )}
             </div>
 
             {nowServing ? (
-              <p className="token-code my-10 text-7xl leading-none text-[#F2F3F5] sm:text-8xl md:text-[128px]">{nowServing.token_code}</p>
+              <p className="token-code my-10 text-6xl leading-none text-[var(--color-dark-ink)] sm:text-8xl md:text-[128px]">
+                {nowServing.token_code}
+              </p>
             ) : (
               <div className="my-14">
-                <p className="text-3xl font-medium text-[#A3A6AE] sm:text-5xl">Ready for the next patient</p>
-                <p className="mt-3 text-base text-[#7C808A]">The next token will appear here when it is called.</p>
+                <p className="text-3xl font-medium text-[var(--color-dark-muted)] sm:text-5xl">Ready for the next patient</p>
+                <p className="mt-3 text-base text-[var(--color-dark-faint)]">The next token will appear here when called</p>
               </div>
             )}
 
-            <div className="flex items-center justify-between rounded-xl bg-[#F2F3F5] px-6 py-4 text-[#141416]">
+            <div className="flex items-center justify-between rounded-xl bg-[var(--color-dark-ink)] px-6 py-4 text-[var(--color-dark-page)]">
               <span className="text-lg font-medium sm:text-xl">{nowServing && room ? `Please go to ${room}` : 'Please wait in the lounge'}</span>
-              {nowServing && <ArrowRight size={24} strokeWidth={1.5} />}
+              {nowServing && <ArrowRight size={18} strokeWidth={1.5} />}
             </div>
           </section>
 
           {/* Next tokens */}
-          <section className="flex flex-col justify-between rounded-2xl bg-[#1B1D21] p-6 sm:p-8 lg:col-span-5">
+          <section className="flex flex-col justify-between rounded-2xl border border-[var(--color-dark-hairline)] bg-[var(--color-dark-card)] p-6 sm:p-8 lg:col-span-5">
             <div>
-              <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                <h2 className="text-lg font-semibold">Next in line</h2>
-                <span className="text-sm text-[#A3A6AE]">{displayData?.stats?.waiting_count || 0} waiting</span>
+              <div className="flex items-center justify-between border-b border-[var(--color-dark-hairline)] pb-4">
+                <h2 className="text-lg font-medium">Next in line</h2>
+                <span className="text-sm text-[var(--color-dark-muted)]">{displayData?.stats?.waiting_count || 0} waiting</span>
               </div>
 
               {nextTokens.length === 0 ? (
-                <p className="py-16 text-center text-base text-[#7C808A]">No one else is waiting.</p>
+                <p className="py-16 text-center text-base text-[var(--color-dark-faint)]">No one else is waiting</p>
               ) : (
                 <ul className="mt-4 space-y-2">
                   {nextTokens.map((token, idx) => (
                     <li
                       key={token.id}
                       className={`flex items-center justify-between rounded-xl border px-4 py-3 ${
-                        idx === 0 ? 'border-white/25 bg-[#24262B]' : 'border-white/10'
+                        idx === 0
+                          ? 'border-white/25 bg-[var(--color-dark-raised)]'
+                          : 'border-[var(--color-dark-hairline)]'
                       }`}
                     >
                       <div>
-                        <p className="token-code text-2xl text-[#F2F3F5]">{token.token_code}</p>
-                        <p className="mt-0.5 text-sm text-[#A3A6AE]">
+                        <p className="token-code text-2xl text-[var(--color-dark-ink)]">{token.token_code}</p>
+                        <p className="mt-0.5 text-sm text-[var(--color-dark-muted)]">
                           {token.time_slot ? `Slot ${formatClock(token.time_slot)}` : 'Walk-in'}
                           {token.priority && token.priority !== 'normal' ? ` · ${humanize(token.priority)}` : ''}
                         </p>
                       </div>
-                      <p className="font-mono text-base text-[#A3A6AE]">{token.approx_waiting_time || (idx + 1) * 15} min</p>
+                      <p className="font-mono text-base text-[var(--color-dark-muted)]">{token.approx_waiting_time || (idx + 1) * 15} min</p>
                     </li>
                   ))}
                 </ul>
               )}
             </div>
 
-            <p className="mt-6 border-t border-white/10 pt-4 text-sm text-[#7C808A]">
+            <p className="mt-6 border-t border-[var(--color-dark-hairline)] pt-4 text-sm text-[var(--color-dark-faint)]">
               Updated every 5 seconds · Patient names are not shown on this screen
             </p>
           </section>

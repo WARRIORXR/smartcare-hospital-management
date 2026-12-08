@@ -77,7 +77,7 @@ const BookTokenPage = () => {
   });
 
   const chipClass = (active) =>
-    `flex h-8 shrink-0 items-center rounded-md px-3 text-[13px] font-medium transition-colors cursor-pointer ${
+    `flex h-8 shrink-0 items-center rounded-md px-3 text-sub font-medium transition-colors cursor-pointer ${
       active ? 'bg-cobalt-tint text-cobalt' : 'text-muted hover:bg-raised hover:text-ink'
     }`;
 
@@ -143,8 +143,8 @@ const BookTokenPage = () => {
         <PageLoader label={t('docLoading')} />
       ) : filteredDoctors.length === 0 ? (
         <div className="card empty-state">
-          <h2 className="text-base font-semibold text-ink">{t('docNoMatchTitle')}</h2>
-          <p className="mt-1 text-[13px]">{t('docNoMatchDesc')}</p>
+          <h2 className="text-base font-medium text-ink">{t('docNoMatchTitle')}</h2>
+          <p className="mt-1 text-sub">{t('docNoMatchDesc')}</p>
         </div>
       ) : (
         <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -157,8 +157,8 @@ const BookTokenPage = () => {
                 <div className="flex items-start gap-3">
                   <Avatar name={doc.doctor_name} />
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold leading-6 text-ink">{doc.doctor_name}</h2>
-                    <p className="min-h-[36px] text-[13px] leading-[18px] text-muted">{doc.specialization}</p>
+                    <h2 className="truncate text-base font-medium leading-6 text-ink">{doc.doctor_name}</h2>
+                    <p className="min-h-[40px] text-sub text-muted">{doc.specialization}</p>
                     <p className="mt-0.5 text-xs text-faint">
                       {[tDept(doc.department_name), doc.room_number].filter(Boolean).join(' · ')}
                     </p>

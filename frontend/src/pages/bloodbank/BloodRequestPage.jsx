@@ -215,7 +215,7 @@ const BloodRequestPage = () => {
     if (priority === 'emergency') {
       return (
         <span className="badge badge-solid-danger">
-          <Siren size={12} strokeWidth={1.5} />
+          <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden="true" />
           Emergency
         </span>
       );
@@ -279,7 +279,7 @@ const BloodRequestPage = () => {
                   </p>
                 </div>
                 <a href={`tel:${donor.phone}`} className="btn btn-secondary btn-sm shrink-0">
-                  <Phone size={14} strokeWidth={1.5} />
+                  <Phone size={16} strokeWidth={1.5} />
                   Call
                 </a>
               </li>

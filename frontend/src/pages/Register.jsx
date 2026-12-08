@@ -110,7 +110,7 @@ const Register = () => {
       <main className="mx-auto my-auto w-full max-w-xl space-y-6 pb-8">
         <div className="flex flex-col items-center space-y-2 text-center">
           <BrandLogo />
-          <h1 className="pt-1 text-2xl font-semibold tracking-[-0.02em] text-ink">{t('regTitle')}</h1>
+          <h1 className="pt-1 text-2xl font-medium tracking-[-0.015em] text-ink">{t('regTitle')}</h1>
           <p className="max-w-md text-sm text-muted">{t('regIntro')}</p>
         </div>
 
@@ -118,7 +118,7 @@ const Register = () => {
           <p className="text-xs text-muted">{t('regRequiredNote')}</p>
 
           {error && (
-            <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sm leading-[18px] text-danger">
+            <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sub text-danger">
               {error}
             </div>
           )}
@@ -126,7 +126,7 @@ const Register = () => {
           <form className="space-y-4" onSubmit={handleSubmit}>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="reg-first-name" className="mb-1.5 block text-xs font-semibold text-ink">
+                <label htmlFor="reg-first-name" className="label">
                   {t('regFirstName')}
                   <span aria-hidden="true" className="text-danger"> *</span>
                 </label>
@@ -143,7 +143,7 @@ const Register = () => {
                 />
               </div>
               <div>
-                <label htmlFor="reg-last-name" className="mb-1.5 block text-xs font-semibold text-ink">
+                <label htmlFor="reg-last-name" className="label">
                   {t('regLastName')}
                   <span aria-hidden="true" className="text-danger"> *</span>
                 </label>
@@ -163,7 +163,7 @@ const Register = () => {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="reg-username" className="mb-1.5 block text-xs font-semibold text-ink">
+                <label htmlFor="reg-username" className="label">
                   {t('regUsername')}
                   <span aria-hidden="true" className="text-danger"> *</span>
                 </label>
@@ -180,7 +180,7 @@ const Register = () => {
                 />
               </div>
               <div>
-                <label htmlFor="reg-email" className="mb-1.5 block text-xs font-semibold text-ink">
+                <label htmlFor="reg-email" className="label">
                   {t('regEmail')}
                   <span aria-hidden="true" className="text-danger"> *</span>
                 </label>
@@ -199,8 +199,8 @@ const Register = () => {
             </div>
 
             <div>
-              <label htmlFor="reg-phone" className="mb-1.5 block text-xs font-semibold text-ink">
-                {t('regPhone')} <span className="font-normal text-muted">({t('regOptionalTag')})</span>
+              <label htmlFor="reg-phone" className="label">
+                {t('regPhone')} <span className="font-normal text-faint">({t('regOptionalTag')})</span>
               </label>
               <input
                 id="reg-phone"
@@ -213,22 +213,27 @@ const Register = () => {
                 placeholder={t('regPlaceholderPhone')}
                 className="input"
               />
-              <p id="reg-phone-hint" className="mt-1 text-xs text-muted">{t('regPhoneHint')}</p>
+              <p id="reg-phone-hint" className="field-hint">{t('regPhoneHint')}</p>
             </div>
 
-            <fieldset className="space-y-3 rounded-xl bg-raised p-4">
-              <legend className="px-1 text-sm font-semibold text-ink">
-                {t('regMedical')}{' '}
-                <span className="ml-1 rounded-md bg-card px-1.5 py-0.5 text-[11px] font-medium text-muted">
+            <fieldset className="space-y-3 rounded-xl border border-hairline bg-raised p-4">
+              <legend className="sr-only">
+                {t('regMedical')} ({t('regOptionalTag')})
+              </legend>
+              <div className="flex items-center justify-between gap-2">
+                <p aria-hidden="true" className="text-sm font-medium text-ink">
+                  {t('regMedical')}
+                </p>
+                <span aria-hidden="true" className="badge bg-card text-muted shadow-[inset_0_0_0_1px_var(--color-hairline)]">
                   {t('regOptionalTag')}
                 </span>
-              </legend>
-              <p id="reg-medical-hint" className="text-xs leading-[18px] text-muted">
+              </div>
+              <p id="reg-medical-hint" className="text-xs text-muted">
                 {t('regMedicalHint')}
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label htmlFor="reg-gender" className="mb-1 block text-xs font-semibold text-ink">
+                  <label htmlFor="reg-gender" className="label">
                     {t('regGender')}
                   </label>
                   <select
@@ -247,7 +252,7 @@ const Register = () => {
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="reg-blood-group" className="mb-1 block text-xs font-semibold text-ink">
+                  <label htmlFor="reg-blood-group" className="label">
                     {t('regBloodGroup')}
                   </label>
                   <select
@@ -266,7 +271,7 @@ const Register = () => {
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="reg-dob" className="mb-1 block text-xs font-semibold text-ink">
+                  <label htmlFor="reg-dob" className="label">
                     {t('regDob')}
                   </label>
                   <input
@@ -284,7 +289,7 @@ const Register = () => {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="reg-password" className="mb-1.5 block text-xs font-semibold text-ink">
+                <label htmlFor="reg-password" className="label">
                   {t('regPassword')}
                   <span aria-hidden="true" className="text-danger"> *</span>
                 </label>
@@ -313,7 +318,7 @@ const Register = () => {
                 </div>
               </div>
               <div>
-                <label htmlFor="reg-password-confirm" className="mb-1.5 block text-xs font-semibold text-ink">
+                <label htmlFor="reg-password-confirm" className="label">
                   {t('regConfirmPassword')}
                   <span aria-hidden="true" className="text-danger"> *</span>
                 </label>
@@ -345,7 +350,7 @@ const Register = () => {
               {t('regPasswordRule')}
             </p>
 
-            <p className="rounded-lg bg-raised px-3 py-2 text-xs leading-[18px] text-muted">
+            <p className="rounded-lg bg-raised px-3.5 py-2.5 text-xs text-muted">
               {t('regFamilyNote')}
             </p>
 

@@ -154,9 +154,15 @@ const PatientDashboard = () => {
           <button type="button" onClick={() => navigate('/patient/journey')} className="btn btn-secondary">
             {t('portalCareJourney')}
           </button>
-          <button type="button" onClick={() => navigate('/patient/book-token')} className="btn btn-primary">
-            {t('navBookToken')}
-          </button>
+          {activeToken ? (
+            <button type="button" onClick={() => navigate('/patient/book-token')} className="btn btn-primary">
+              {t('navBookToken')}
+            </button>
+          ) : (
+            <button type="button" onClick={() => navigate('/patient/doctors')} className="btn btn-secondary">
+              {t('portalQuickDoctorsTitle')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -166,7 +172,7 @@ const PatientDashboard = () => {
             <PageLoader label="Loading your token" />
           ) : activeToken ? (
             <section>
-              <h2 className="text-sm font-semibold text-ink">{t('portalCurrentToken')}</h2>
+              <h2 className="text-sm font-medium text-ink">{t('portalCurrentToken')}</h2>
               <TokenTicket
                 className="mt-3 w-full max-w-[460px]"
                 tokenCode={activeToken.token_code}
@@ -209,7 +215,7 @@ const PatientDashboard = () => {
             </section>
           ) : (
             <div className="card p-6">
-              <h2 className="text-base font-semibold text-ink">{t('portalNoActiveTokenTitle')}</h2>
+              <h2 className="text-base font-medium text-ink">{t('portalNoActiveTokenTitle')}</h2>
               <p className="mt-1 text-sm text-muted">{t('portalNoActiveTokenText')}</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <button type="button" onClick={() => navigate('/patient/book-token')} className="btn btn-primary">
@@ -276,25 +282,28 @@ const PatientDashboard = () => {
                 </button>
               )}
             </div>
-            <div className="p-4">
+            <div className="divide-y divide-hairline">
               {notifications.length === 0 ? (
-                <p className="text-sm leading-5 text-muted">{t('noNotifications')}</p>
+                <p className="p-5 text-sm text-muted">{t('noNotifications')}</p>
               ) : (
-                <ul className="max-h-72 space-y-2 overflow-y-auto">
-                  {notifications.slice(0, 6).map((n) => (
-                    <li key={n.id} className={`rounded-lg px-3 py-3 ${n.is_read ? '' : 'bg-warning-tint'}`}>
+                <ul>
+                  {notifications.slice(0, 4).map((n) => (
+                    <li
+                      key={n.id}
+                      className={`border-b border-hairline px-5 py-3.5 last:border-b-0 ${n.is_read ? '' : 'bg-warning-tint'}`}
+                    >
                       <div className="flex items-center justify-between gap-2 text-xs text-faint">
                         <span className="font-mono">{n.token_code || 'Alert'}</span>
                         <span>{formatTime(n.created_at)}</span>
                       </div>
-                      <p className="mt-1 text-sm font-medium leading-[18px] text-ink">{n.title}</p>
-                      <p className="text-xs leading-[18px] text-muted">{n.message}</p>
+                      <p className="mt-1 text-sm font-medium text-ink">{n.title}</p>
+                      <p className="mt-0.5 text-sub text-muted">{n.message}</p>
                       {!n.is_read && (
                         <button
                           type="button"
                           onClick={() => handleMarkNotificationRead(n.id)}
                           disabled={notifLoading}
-                          className="mt-1 cursor-pointer text-xs font-medium text-cobalt hover:underline disabled:opacity-50"
+                          className="mt-1.5 cursor-pointer text-xs font-medium text-cobalt hover:underline disabled:opacity-50"
                         >
                           {t('portalMarkAsRead')}
                         </button>

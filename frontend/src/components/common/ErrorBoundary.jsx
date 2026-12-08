@@ -26,7 +26,7 @@ export default class ErrorBoundary extends React.Component {
     return (
       <div className="page py-16">
         <div className="card mx-auto max-w-md p-6 text-center">
-          <h1 className="text-lg font-semibold text-ink">This page hit an error</h1>
+          <h1 className="text-lg font-medium text-ink">This page hit an error</h1>
           <p className="mt-2 text-sm text-muted">Nothing was saved. Reload the page to try again.</p>
           <div className="mt-5 flex justify-center gap-2">
             <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>

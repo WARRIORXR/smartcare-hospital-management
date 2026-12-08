@@ -86,7 +86,7 @@ const DoctorList = () => {
   };
 
   const chipClass = (active) =>
-    `flex h-8 shrink-0 items-center rounded-md px-3 text-[13px] font-medium transition-colors cursor-pointer ${
+    `flex h-8 shrink-0 items-center rounded-md px-3 text-sub font-medium transition-colors cursor-pointer ${
       active ? 'bg-cobalt-tint text-cobalt' : 'text-muted hover:bg-raised hover:text-ink'
     }`;
 
@@ -177,21 +177,7 @@ const DoctorList = () => {
           />
         </div>
 
-        <select
-          aria-label={t('docFilterDeptAria')}
-          value={selectedDept}
-          onChange={(e) => setSelectedDept(e.target.value)}
-          className="input sm:w-64"
-        >
-          <option value="">{t('docAllDepts')}</option>
-          {departments.map((dept) => (
-            <option key={dept.id} value={dept.id}>
-              {tDept(dept.name)}
-            </option>
-          ))}
-        </select>
-
-        <label htmlFor="availableToggle" className="flex h-10 shrink-0 cursor-pointer items-center gap-2 text-[13px] text-ink">
+        <label htmlFor="availableToggle" className="flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2 text-sub font-medium text-ink">
           <input
             type="checkbox"
             id="availableToggle"
@@ -207,8 +193,8 @@ const DoctorList = () => {
         <PageLoader label={t('docLoading')} />
       ) : filteredDoctors.length === 0 ? (
         <div className="card empty-state">
-          <h2 className="text-base font-semibold text-ink">{t('docNoMatchTitle')}</h2>
-          <p className="mt-1 text-[13px]">{t('docNoMatchDesc')}</p>
+          <h2 className="text-base font-medium text-ink">{t('docNoMatchTitle')}</h2>
+          <p className="mt-1 text-sub">{t('docNoMatchDesc')}</p>
         </div>
       ) : (
         <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -222,8 +208,8 @@ const DoctorList = () => {
                 <div className="flex items-start gap-3">
                   <Avatar name={doc.doctor_name} />
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold leading-6 text-ink">{doc.doctor_name}</h2>
-                    <p className="min-h-[36px] text-[13px] leading-[18px] text-muted">{doc.specialization}</p>
+                    <h2 className="truncate text-base font-medium leading-6 text-ink">{doc.doctor_name}</h2>
+                    <p className="min-h-[40px] text-sub text-muted">{doc.specialization}</p>
                     <p className="mt-0.5 text-xs text-faint">
                       {[tDept(doc.department_name), doc.room_number].filter(Boolean).join(' · ')}
                     </p>
@@ -251,13 +237,13 @@ const DoctorList = () => {
                   </div>
                   <div>
                     <dt className="text-xs text-faint">{t('docRating')}</dt>
-                    <dd className="mt-0.5 text-lg font-medium text-ink">
+                    <dd className={hasRating ? 'mt-0.5 text-lg font-medium text-ink' : 'mt-1.5 text-sub text-faint'}>
                       {hasRating ? `${Number(doc.average_rating).toFixed(1)} (${doc.feedback_count || 0})` : t('docNoRatings')}
                     </dd>
                   </div>
                 </dl>
 
-                <dl className="mt-3 flex-1 space-y-1.5 text-[13px]">
+                <dl className="mt-3 flex-1 space-y-1.5 text-sub">
                   <div className="flex justify-between gap-3">
                     <dt className="text-muted">{t('docInQueueNow')}</dt>
                     <dd className="text-ink">{t('docWaitingCount', { n: waiting })}</dd>
@@ -310,15 +296,22 @@ const DoctorList = () => {
       {isAuthenticated && user ? (
         <Navbar />
       ) : (
-        <header className="sticky top-0 z-40 border-b border-hairline bg-card/95 backdrop-blur">
+        <header className="sticky top-0 z-40 border-b border-hairline bg-card">
           <div className="page flex min-h-14 flex-wrap items-center justify-between gap-2 py-2 sm:py-0">
             <Link to="/" className="shrink-0" aria-label={t('ovPageTitle')}>
               <BrandLogo />
             </Link>
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <LanguageSwitcher />
-              <Link to="/login" className="btn btn-quiet btn-sm">{t('signIn')}</Link>
-              <Link to="/register" className="btn btn-primary btn-sm">{t('ovRegister')}</Link>
+              <Link
+                to="/login"
+                className="hidden h-8 items-center px-2.5 text-sm font-medium text-muted transition-colors hover:text-ink sm:inline-flex"
+              >
+                {t('signIn')}
+              </Link>
+              <Link to="/register" className="btn btn-primary btn-sm">
+                {t('ovRegister')}
+              </Link>
             </div>
           </div>
         </header>

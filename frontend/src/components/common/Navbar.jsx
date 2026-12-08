@@ -27,12 +27,12 @@ const ROLE_LABEL = {
 const NAV = {
   patient: [
     { path: '/patient/dashboard', label: 'Portal', icon: LayoutDashboard },
-    { path: '/patient/book-token', label: 'Book a token', icon: Ticket },
-    { path: '/patient/doctors', label: 'Doctors', icon: Stethoscope },
-    { path: '/patient/tokens', label: 'Passes', icon: TicketCheck },
-    { path: '/patient/journey', label: 'Care journey', icon: Route },
-    { path: '/records', label: 'Records', icon: FileText },
-    { path: '/billing', label: 'Billing', icon: Receipt },
+    { path: '/patient/book-token', labelKey: 'navBookToken', icon: Ticket },
+    { path: '/patient/doctors', labelKey: 'ovNavDoctors', icon: Stethoscope },
+    { path: '/patient/tokens', labelKey: 'navMyPasses', icon: TicketCheck },
+    { path: '/patient/journey', labelKey: 'portalCareJourney', icon: Route },
+    { path: '/records', labelKey: 'medicalRecordsTitle', icon: FileText },
+    { path: '/billing', labelKey: 'billingTitle', icon: Receipt },
   ],
   doctor: [
     { path: '/doctor/dashboard', label: 'OPD queue', icon: LayoutDashboard },
@@ -71,16 +71,16 @@ const NAV = {
 export const BrandMark = ({ size = 28 }) => (
   <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
     <rect width="32" height="32" rx="8" fill="var(--color-accent)" />
-    <path d="M16 9v14M9 16h14" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+    <path d="M16 9.5v13M9.5 16h13" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />
   </svg>
 );
 
 export const BrandLogo = () => {
   const { t } = useLanguage();
   return (
-    <span className="flex select-none items-center gap-2">
+    <span className="flex select-none items-center gap-2 whitespace-nowrap">
       <BrandMark />
-      <span className="text-[17px] font-semibold tracking-[-0.01em] text-ink">{t('brand')}</span>
+      <span className="text-base font-medium tracking-[-0.01em] text-ink">{t('brand')}</span>
     </span>
   );
 };
@@ -117,7 +117,7 @@ const Navbar = () => {
   const roleLine = `${ROLE_LABEL[user.role] || user.role}${user.patient_id ? ` · ${user.patient_id}` : ''}`;
 
   return (
-    <header className="sticky top-0 z-40 border-b border-hairline bg-card/95 backdrop-blur">
+    <header className="sticky top-0 z-40 border-b border-hairline bg-card">
       <div className="page flex h-14 items-center justify-between gap-4">
         <div className="flex min-w-0 flex-1 items-center gap-6">
           <button

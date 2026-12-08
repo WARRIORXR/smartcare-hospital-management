@@ -16,7 +16,7 @@ import opdService from '../../services/opdService';
 import { apiErrorMessage } from '../../services/api';
 import PageLoader from '../../components/common/PageLoader';
 import TokenTicket from '../../components/common/TokenTicket';
-import { formatClock, formatDate, formatWeekday, humanize } from '../../utils/format';
+import { formatClock, formatDate, formatMoney, formatWeekday, humanize } from '../../utils/format';
 
 const PRIORITY_OPTIONS = [
   { id: 'normal', label: 'Normal', desc: 'Join the queue in turn' },
@@ -177,7 +177,7 @@ const BookSlotCheckoutPage = () => {
       <div className="page py-8">
         <div className="mx-auto max-w-[520px] space-y-6">
           <div>
-            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">
+            <h1 className="text-2xl font-medium tracking-[-0.015em] text-ink">
               {confirmedToken.is_advance_booking ? 'Slot booked' : 'Token issued'}
             </h1>
             <p className="mt-1 text-sm text-muted">
@@ -448,7 +448,7 @@ const BookSlotCheckoutPage = () => {
 
           {/* Summary */}
           <aside className="card space-y-4 p-5 lg:sticky lg:top-24">
-            <h2 className="text-sm font-semibold text-ink">Your visit</h2>
+            <h2 className="text-sm font-medium text-ink">Your visit</h2>
 
             <dl className="space-y-2.5 text-sm">
               {summary.map(([label, value]) => (
@@ -460,7 +460,7 @@ const BookSlotCheckoutPage = () => {
               <div className="flex items-start justify-between gap-4 border-t border-hairline pt-3">
                 <dt className="shrink-0 font-medium text-ink">Consultation fee</dt>
                 <dd className="token-code text-xl text-ink">
-                  {selectedDoctor?.consultation_fee !== undefined ? `₹${selectedDoctor.consultation_fee}` : '—'}
+                  {selectedDoctor?.consultation_fee !== undefined ? formatMoney(selectedDoctor.consultation_fee) : '—'}
                 </dd>
               </div>
             </dl>

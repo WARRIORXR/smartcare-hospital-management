@@ -196,8 +196,8 @@ const PatientJourneyPage = () => {
             <div className="flex min-w-0 items-center gap-3">
               <Avatar name={pat?.name || ''} size={44} />
               <div className="min-w-0">
-                <h2 className="truncate text-base font-semibold text-ink">{pat?.name || 'Patient'}</h2>
-                <p className="mt-0.5 text-[13px] text-muted">{about.join(' · ')}</p>
+                <h2 className="truncate text-base font-medium text-ink">{pat?.name || 'Patient'}</h2>
+                <p className="mt-0.5 text-sub text-muted">{about.join(' · ')}</p>
               </div>
             </div>
 

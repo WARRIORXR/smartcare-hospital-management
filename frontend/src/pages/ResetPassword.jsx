@@ -66,7 +66,7 @@ const ResetPassword = () => {
       </div>
 
       <main className="mx-auto my-auto w-full max-w-[400px] py-10">
-        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-ink">{t('rpTitle')}</h1>
+        <h1 className="text-2xl font-medium tracking-[-0.015em] text-ink">{t('rpTitle')}</h1>
         <p className="mt-1 text-sm text-muted">
           {t('rpIntro')}
         </p>
@@ -78,7 +78,7 @@ const ResetPassword = () => {
         ) : (
           <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
             {error && (
-              <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sm leading-[18px] text-danger">
+              <div role="alert" className="rounded-lg bg-danger-tint px-4 py-3 text-sub text-danger">
                 {error}
               </div>
             )}

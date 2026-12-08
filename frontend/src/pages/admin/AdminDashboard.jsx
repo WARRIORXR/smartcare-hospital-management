@@ -20,13 +20,13 @@ import { useToast } from '../../context/ToastContext';
 import { formatDateTime, formatTime } from '../../utils/format';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip);
-ChartJS.defaults.font.family = "'Noto Sans', 'system-ui', sans-serif";
+ChartJS.defaults.font.family = "'Instrument Sans', 'Noto Sans', 'system-ui', sans-serif";
 
-const MUTED = '#646C7B';
-const HAIRLINE = '#E4E6EA';
+const MUTED = '#5A5147';
+const HAIRLINE = '#E5DFD3';
 const COBALT = '#1453D6';
 
-const ROW = 'grid grid-cols-[minmax(80px,140px)_minmax(0,1fr)_auto] items-center gap-3 text-[13px]';
+const ROW = 'grid grid-cols-[minmax(80px,140px)_minmax(0,1fr)_auto] items-center gap-3 text-sub';
 
 // One labelled bar in a list of figures.
 const BarRow = ({ label, value, max, color = 'bg-cobalt' }) => {
@@ -71,8 +71,8 @@ const Panel = ({ title, desc, aside = null, children }) => (
   <section className="card p-5">
     <div className="mb-4 flex items-start justify-between gap-3">
       <div>
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
-        {desc && <p className="mt-0.5 text-[13px] leading-[18px] text-muted">{desc}</p>}
+        <h2 className="text-sm font-medium text-ink">{title}</h2>
+        {desc && <p className="mt-0.5 text-sub text-muted">{desc}</p>}
       </div>
       {aside}
     </div>
@@ -80,7 +80,7 @@ const Panel = ({ title, desc, aside = null, children }) => (
   </section>
 );
 
-const STATUS_COLORS = ['bg-warning', 'bg-cobalt', 'bg-success', 'bg-ink', 'bg-faint'];
+const STATUS_COLORS = ['bg-cobalt', 'bg-ink/75', 'bg-muted/70', 'bg-faint/65', 'bg-hairline-strong'];
 
 const AUDIT_BADGE = (action) => {
   const act = String(action || '').toUpperCase();
@@ -197,9 +197,9 @@ const AdminDashboard = () => {
         borderWidth: 2,
         pointRadius: 2.5,
         pointBackgroundColor: COBALT,
-        pointBorderColor: '#FFFFFF',
+        pointBorderColor: '#FDFBF7',
         pointBorderWidth: 1.5,
-        tension: 0.2,
+        tension: 0.25,
       },
     ],
   };
@@ -236,7 +236,7 @@ const AdminDashboard = () => {
     <div className="page space-y-6 py-8">
       <div className="page-header">
         <div>
-          <p className="mb-1 text-[13px] text-muted">Updated {formatTime(lastRefreshed)}</p>
+          <p className="mb-1 text-sub text-muted">Updated {formatTime(lastRefreshed)}</p>
           <h1 className="page-title">{isAnalyticsRoute ? 'Analytics' : 'Operations and audit'}</h1>
           <p className="page-desc">Queues, beds, blood stock and audit activity across the hospital.</p>
         </div>
@@ -317,12 +317,12 @@ const AdminDashboard = () => {
             </div>
             <div className="stat">
               <p className="stat-label">Average wait</p>
-              <p className="mt-1 text-[22px] leading-8 font-medium text-ink">{kpis?.average_waiting_time_display ?? '—'}</p>
+              <p className="stat-value">{kpis?.average_waiting_time_display ?? '—'}</p>
               <p className="stat-hint">per patient today</p>
             </div>
             <div className="stat">
               <p className="stat-label">Busiest clinic</p>
-              <p className="mt-1 truncate text-[22px] leading-8 font-medium text-ink" title={kpis?.busiest_department?.name}>
+              <p className="stat-value truncate text-2xl sm:text-3xl" title={kpis?.busiest_department?.name}>
                 {kpis?.busiest_department?.name || '—'}
               </p>
               <p className="stat-hint">{kpis?.busiest_department?.tokens_count ?? 0} tokens</p>
@@ -342,21 +342,21 @@ const AdminDashboard = () => {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
             <Panel
               title="OPD attendance, last 7 days"
-              desc="Tokens issued each day across all clinics."
-              aside={busiest > 0 && <span className="text-[13px] text-muted">Busiest day: {busiest} tokens</span>}
+              desc="Tokens issued each day across all clinics"
+              aside={busiest > 0 && <span className="text-sub text-muted">Busiest day: {busiest} tokens</span>}
             >
               <div className="h-56 w-full">
                 {trendHasData ? (
                   <Line data={trendData} options={trendOptions} />
                 ) : (
-                  <p className="pt-20 text-center text-[13px] text-muted">No tokens were issued in the last 7 days.</p>
+                  <p className="pt-20 text-center text-sub text-muted">No tokens were issued in the last 7 days</p>
                 )}
               </div>
             </Panel>
 
-            <Panel title="Tokens today by status" desc="Where today's patients are in the queue.">
+            <Panel title="Tokens today by status" desc="Where today's patients are in the queue">
               {(byStatus.labels || []).length === 0 ? (
-                <p className="pt-20 text-center text-[13px] text-muted">No tokens were issued today.</p>
+                <p className="pt-20 text-center text-sub text-muted">No tokens were issued today</p>
               ) : (
                 <ul className="space-y-3">
                   {(byStatus.labels || []).map((label, idx) => (
@@ -374,9 +374,9 @@ const AdminDashboard = () => {
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <Panel title="Tokens by clinic" desc="Today's tokens for each department.">
+            <Panel title="Tokens by clinic" desc="Today's tokens for each department">
               {(byClinic.labels || []).length === 0 ? (
-                <p className="pt-16 text-center text-[13px] text-muted">No tokens were issued today.</p>
+                <p className="pt-16 text-center text-sub text-muted">No tokens were issued today</p>
               ) : (
                 <ul className="space-y-3">
                   {(byClinic.labels || []).map((label, idx) => (
@@ -386,9 +386,9 @@ const AdminDashboard = () => {
               )}
             </Panel>
 
-            <Panel title="Beds by ward" desc="Occupied beds, out of the beds in each ward.">
+            <Panel title="Beds by ward" desc="Occupied vs available beds in each ward">
               {(wardOccupancy.labels || []).length === 0 ? (
-                <p className="pt-16 text-center text-[13px] text-muted">No wards have beds yet.</p>
+                <p className="pt-16 text-center text-sub text-muted">No wards have beds yet</p>
               ) : (
                 <ul className="space-y-3">
                   {(wardOccupancy.labels || []).map((label, idx) => (
@@ -403,7 +403,7 @@ const AdminDashboard = () => {
               )}
             </Panel>
 
-            <Panel title="Blood stock" desc="Units on hand. A group under 3 units is marked in red.">
+            <Panel title="Blood stock" desc="Units on hand · groups under 3 marked red">
               <ul className="space-y-3">
                 {(bloodStock.labels || []).map((label, idx) => {
                   const units = Number(bloodStock.data?.[idx]) || 0;
@@ -420,7 +420,7 @@ const AdminDashboard = () => {
             <div className="card-header gap-4">
               <div className="min-w-0">
                 <h2 className="card-title">Audit log</h2>
-                <p className="mt-0.5 text-[13px] leading-[18px] text-muted">Who viewed, changed or was refused a patient record.</p>
+                <p className="mt-0.5 text-sub text-muted">Who viewed, changed or was refused a patient record</p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -447,18 +447,18 @@ const AdminDashboard = () => {
                   placeholder="Search"
                   value={auditSearch}
                   onChange={(e) => setAuditSearch(e.target.value)}
-                  className="input h-8 w-48 text-[13px] [&::-webkit-search-cancel-button]:appearance-none"
+                  className="input h-8 w-48 text-sub [&::-webkit-search-cancel-button]:appearance-none"
                 />
               </div>
             </div>
 
             {filteredAuditLogs.length === 0 ? (
               <div className="empty-state">
-                <p className="text-[13px]">No audit events match.</p>
+                <p className="text-sub">No audit events match</p>
               </div>
             ) : (
               <div className="max-h-80 overflow-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full text-left text-sub">
                   <thead>
                     <tr>
                       <th scope="col" className="th">Time</th>

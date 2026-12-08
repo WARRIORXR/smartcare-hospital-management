@@ -339,10 +339,11 @@ const BloodStockDashboard = () => {
             return (
               <div
                 key={item.blood_group}
-                className={`card flex flex-col p-5 ${isLow ? 'ring-danger-line' : ''}`}
+                className="card flex flex-col p-5"
+                style={isLow ? { boxShadow: 'inset 0 0 0 1px var(--color-danger-line)' } : undefined}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <p className="token-code text-3xl leading-10 text-ink">{item.blood_group}</p>
+                  <p className="token-code text-3xl text-ink">{item.blood_group}</p>
                   {isLow ? (
                     <span className="badge badge-danger">Below {LOW_AT} units</span>
                   ) : (
@@ -351,7 +352,7 @@ const BloodStockDashboard = () => {
                 </div>
 
                 <div className="mt-3 flex items-baseline gap-2">
-                  <span className={`text-[32px] leading-10 font-medium ${isLow ? 'text-danger' : 'text-ink'}`}>
+                  <span className={`text-3xl font-medium ${isLow ? 'text-danger' : 'text-ink'}`}>
                     {item.units_available}
                   </span>
                   <span className="text-sm text-muted">
@@ -366,17 +367,17 @@ const BloodStockDashboard = () => {
                   />
                 </div>
 
-                <p className="mt-4 text-[13px] leading-[18px] text-ink">
+                <p className="mt-4 text-sub text-ink">
                   Can be given to <span className="font-medium">{CAN_GIVE_TO[item.blood_group] || 'matching patients'}</span>.
                 </p>
                 {isLow && (
-                  <p className="mt-1 text-[13px] leading-[18px] text-danger">
+                  <p className="mt-1 text-sub text-danger">
                     Call donors of this group.
                   </p>
                 )}
 
                 <div className="mt-auto border-t border-hairline pt-3">
-                  <div className="flex items-center justify-between gap-2 text-[13px]">
+                  <div className="flex items-center justify-between gap-2 text-sub">
                     <span className="text-muted">Oldest bag</span>
                     <span className={expiresSoon ? 'text-danger' : 'text-ink'}>
                       {item.expiry_date ? (

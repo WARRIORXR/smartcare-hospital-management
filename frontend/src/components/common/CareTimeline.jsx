@@ -149,8 +149,8 @@ const CareTimeline = ({ journey, downloadingKey = null, onDownloadReport, onDown
   if (events.length === 0) {
     return (
       <div className="empty-state">
-        <h3 className="text-base font-semibold text-ink">Nothing on record yet</h3>
-        <p className="mt-1 text-[13px]">
+        <h3 className="text-base font-medium text-ink">Nothing on record yet</h3>
+        <p className="mt-1 text-sub">
           A visit, prescription, admission, blood request or invoice appears here as it happens.
         </p>
       </div>
@@ -184,24 +184,24 @@ const CareTimeline = ({ journey, downloadingKey = null, onDownloadReport, onDown
       <ol className="px-5 py-5">
         {shown.map((ev, idx) => (
           <li key={ev.key} className="relative grid grid-cols-[80px_20px_minmax(0,1fr)] gap-x-3 pb-6 last:pb-0">
-            <span className="pt-px text-right text-[13px] leading-5 text-muted">
+            <span className="pt-px text-right text-sub text-muted">
               {ev.date ? formatDate(ev.date) : 'Undated'}
             </span>
 
             <span aria-hidden="true" className="relative">
               {idx < shown.length - 1 && <span className="absolute inset-y-0 left-1/2 w-px bg-hairline" />}
               <span
-                className={`absolute top-[7px] left-1/2 h-2 w-2 -translate-x-1/2 rounded-full ring-4 ring-card ${
+                className={`absolute top-2 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full ring-4 ring-card ${
                   ev.current ? 'bg-danger' : 'bg-cobalt'
                 }`}
               />
             </span>
 
             <div className="min-w-0">
-              <p className="text-xs leading-4 text-faint">{TYPE_LABELS[ev.type]}</p>
-              <p className="mt-0.5 text-sm leading-5 font-medium text-ink">{ev.title}</p>
+              <p className="text-xs text-faint">{TYPE_LABELS[ev.type]}</p>
+              <p className="mt-0.5 text-sm font-medium text-ink">{ev.title}</p>
               {ev.lines.map((line, i) => (
-                <p key={i} className="mt-0.5 text-[13px] leading-[18px] text-muted">
+                <p key={i} className="mt-0.5 text-sub text-muted">
                   {line}
                 </p>
               ))}
@@ -216,7 +216,7 @@ const CareTimeline = ({ journey, downloadingKey = null, onDownloadReport, onDown
                       disabled={downloadingKey === `rec-${ev.report.id}`}
                       className="btn btn-secondary btn-sm"
                     >
-                      <Download size={14} strokeWidth={1.5} />
+                      <Download size={16} strokeWidth={1.5} />
                       Report
                     </button>
                   )}
@@ -227,7 +227,7 @@ const CareTimeline = ({ journey, downloadingKey = null, onDownloadReport, onDown
                       disabled={downloadingKey === `inv-${ev.receipt.id}`}
                       className="btn btn-secondary btn-sm"
                     >
-                      <Download size={14} strokeWidth={1.5} />
+                      <Download size={16} strokeWidth={1.5} />
                       Receipt
                     </button>
                   )}

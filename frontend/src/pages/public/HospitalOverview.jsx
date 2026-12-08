@@ -5,10 +5,10 @@
  * of a visit, and the sign-in entry for each workspace.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Bell, BedDouble, CalendarClock, ClipboardList, Clock3, Droplets, FileText, Receipt, Stethoscope, Ticket, UserRound,
+  Bell, BedDouble, CalendarClock, ClipboardList, Clock3, Droplets, FileText, Menu, Receipt, Stethoscope, Ticket, UserRound, X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -18,10 +18,10 @@ import PageTitle from '../../components/common/PageTitle';
 import QueuePreview from '../../components/common/QueuePreview';
 
 const NAV_LINKS = [
-  { key: 'ovNavQueues', path: '/patient/book-token', role: 'patient', isPublic: false, isStaffTool: false },
-  { key: 'ovNavDoctors', path: '/doctors', role: null, isPublic: true, isStaffTool: false },
-  { key: 'ovNavBloodStaff', path: '/bloodbank/stock', role: 'bloodbank_staff', isPublic: false, isStaffTool: true },
-  { key: 'ovNavBedsStaff', path: '/beds', role: 'reception', isPublic: false, isStaffTool: true },
+  { key: 'ovNavQueues', path: '/patient/book-token', role: 'patient', isPublic: false },
+  { key: 'ovNavDoctors', path: '/doctors', role: null, isPublic: true },
+  { key: 'ovNavBloodStaff', path: '/bloodbank/stock', role: 'bloodbank_staff', isPublic: false },
+  { key: 'ovNavBedsStaff', path: '/beds', role: 'reception', isPublic: false },
 ];
 
 const FACTS = [
@@ -115,7 +115,8 @@ const WORKSPACES = [
 
 const HospitalOverview = () => {
   const { user, isAuthenticated, getDashboardPath } = useAuth();
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // Signed-in visitors go straight to the page (or public routes open directly);
   // unauthenticated visitors heading to protected destinations go to sign-in first.
@@ -128,122 +129,209 @@ const HospitalOverview = () => {
     return `/login?${query.toString()}`;
   };
 
-  const navLinks = (
-    <>
-      <span className="flex h-8 shrink-0 items-center px-3 text-sm font-medium text-ink">{t('ovNavOverview')}</span>
-      {NAV_LINKS.map((link) => (
-        <Link
-          key={link.path}
-          to={targetFor(link.path, link.role, link.isPublic)}
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-sm text-muted transition-colors hover:bg-raised hover:text-ink"
-        >
-          {t(link.key)}
-        </Link>
-      ))}
-    </>
-  );
-
   return (
-    <div className="flex min-h-screen flex-col bg-card">
+    <div className="flex min-h-screen flex-col bg-page">
       <PageTitle title={t('ovPageTitle')} />
 
-      <header className="sticky top-0 z-40 border-b border-hairline bg-card/95 backdrop-blur">
+      <header className="sticky top-0 z-40 border-b border-hairline bg-card">
         <div className="page">
-          <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2 sm:py-0">
-            <div className="flex min-w-0 flex-1 items-center gap-6">
+          <div className="flex h-14 items-center justify-between gap-3">
+            <div className="flex items-center gap-6">
               <Link to="/" className="shrink-0" aria-label={t('ovPageTitle')}>
                 <BrandLogo />
               </Link>
-              <nav className="hidden items-center gap-0.5 lg:flex" aria-label="Site">
-                {navLinks}
+              <nav className="hidden items-center gap-1 lg:flex" aria-label="Site">
+                <span className="flex h-8 shrink-0 items-center px-3 text-sm font-medium text-ink">{t('ovNavOverview')}</span>
+                {NAV_LINKS.map((link) => (
+                  <Link
+                    key={link.path}
+                    to={targetFor(link.path, link.role, link.isPublic)}
+                    className="flex h-8 shrink-0 items-center rounded-md px-3 text-sm text-muted transition-colors hover:bg-raised hover:text-ink"
+                  >
+                    {t(link.key)}
+                  </Link>
+                ))}
               </nav>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <LanguageSwitcher />
               {isAuthenticated && user ? (
-                <Link to={getDashboardPath(user.role)} className="btn btn-primary btn-sm">{t('ovGoPortal')}</Link>
+                <Link to={getDashboardPath(user.role)} className="btn btn-primary btn-sm hidden sm:inline-flex">
+                  {t('ovGoPortal')}
+                </Link>
               ) : (
                 <>
-                  <Link to="/login" className="btn btn-quiet btn-sm">{t('signIn')}</Link>
-                  <Link to="/register" className="btn btn-primary btn-sm">{t('ovRegister')}</Link>
+                  <Link
+                    to="/login"
+                    className="hidden h-8 items-center px-2.5 text-sm font-medium text-muted transition-colors hover:text-ink sm:inline-flex"
+                  >
+                    {t('signIn')}
+                  </Link>
+                  <Link to="/register" className="btn btn-primary btn-sm hidden sm:inline-flex">
+                    {t('ovRegister')}
+                  </Link>
                 </>
               )}
+              <button
+                type="button"
+                onClick={() => setMenuOpen(!menuOpen)}
+                aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                aria-expanded={menuOpen}
+                className="btn btn-secondary btn-sm w-8 p-0 lg:hidden"
+              >
+                {menuOpen ? <X size={16} strokeWidth={1.5} /> : <Menu size={16} strokeWidth={1.5} />}
+              </button>
             </div>
           </div>
-          <nav className="-mx-4 flex items-center gap-0.5 scroll-x border-t border-hairline px-4 py-1 lg:hidden" aria-label="Site">
-            {navLinks}
-          </nav>
         </div>
+
+        {menuOpen && (
+          <div className="border-t border-hairline bg-card lg:hidden">
+            <nav className="page flex flex-col gap-1 py-3" aria-label="Mobile site navigation">
+              <span className="flex h-10 items-center rounded-lg bg-raised px-3 text-sm font-medium text-ink">
+                {t('ovNavOverview')}
+              </span>
+              {NAV_LINKS.map((link) => (
+                <Link
+                  key={link.path}
+                  to={targetFor(link.path, link.role, link.isPublic)}
+                  onClick={() => setMenuOpen(false)}
+                  className="flex h-10 items-center rounded-lg px-3 text-sm text-muted transition-colors hover:bg-raised hover:text-ink"
+                >
+                  {t(link.key)}
+                </Link>
+              ))}
+              <div className="mt-2 grid grid-cols-2 gap-2 border-t border-hairline pt-3 sm:hidden">
+                {isAuthenticated && user ? (
+                  <Link
+                    to={getDashboardPath(user.role)}
+                    onClick={() => setMenuOpen(false)}
+                    className="btn btn-primary col-span-2"
+                  >
+                    {t('ovGoPortal')}
+                  </Link>
+                ) : (
+                  <>
+                    <Link to="/login" onClick={() => setMenuOpen(false)} className="btn btn-secondary">
+                      {t('signIn')}
+                    </Link>
+                    <Link to="/register" onClick={() => setMenuOpen(false)} className="btn btn-primary">
+                      {t('ovRegister')}
+                    </Link>
+                  </>
+                )}
+              </div>
+            </nav>
+          </div>
+        )}
       </header>
 
-      {/* Hero: what the portal does, next to the product itself */}
-      <section className="page pb-12 pt-10 lg:pt-16">
-        <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,1fr)_520px] lg:gap-16">
-          <div>
-            <h1 className="text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-5xl">
-              {t('ovHeroTitle')}
-            </h1>
-            <p className="mt-5 max-w-[34rem] text-lg leading-7 text-muted">
-              {t('ovHeroSubtitle')}
-            </p>
+      {/* Hero: daylight reception scene on the right edge, calm paper wall behind typography on the left */}
+      <section className="relative overflow-hidden border-b border-hairline bg-page">
+        <img
+          src="/assets/hero-reception.jpg"
+          alt="Sunlit SmartCare clinic reception alcove"
+          width={1600}
+          height={900}
+          loading="eager"
+          fetchPriority="high"
+          style={{
+            maskImage: 'linear-gradient(90deg, transparent 36%, rgba(0, 0, 0, 0.55) 56%, #000 78%)',
+            WebkitMaskImage: 'linear-gradient(90deg, transparent 36%, rgba(0, 0, 0, 0.55) 56%, #000 78%)',
+          }}
+          className="pointer-events-none absolute inset-0 hidden h-full w-full object-cover object-right lg:block"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 hidden lg:block"
+          style={{
+            background:
+              'linear-gradient(90deg, var(--color-page) 0%, var(--color-page) 38%, rgba(247, 244, 238, 0.42) 68%, rgba(247, 244, 238, 0.16) 100%)',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 hidden h-24 lg:block"
+          style={{ background: 'linear-gradient(to top, var(--color-page), transparent)' }}
+        />
 
-            <div className="mt-7 flex flex-wrap gap-2">
-              {isAuthenticated && user ? (
-                <>
-                  <Link to={getDashboardPath(user.role)} className="btn btn-primary btn-lg">{t('ovGoPortal')}</Link>
-                  <Link to="/doctors" className="btn btn-secondary btn-lg">
-                    {t('ovHeroBrowseDoctors')}
-                  </Link>
-                </>
-              ) : (
-                <>
-                  <Link to={targetFor('/patient/book-token', 'patient')} className="btn btn-primary btn-lg">
-                    {t('ovHeroMainCta')}
-                  </Link>
-                  <Link to="/doctors" className="btn btn-secondary btn-lg">
-                    {t('ovHeroBrowseDoctors')}
-                  </Link>
-                </>
-              )}
+        <div className="page relative pb-12 pt-10 lg:pb-20 lg:pt-20">
+          <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,1fr)_520px] lg:gap-16">
+            <div>
+              <h1
+                className={`text-ink ${
+                  lang === 'en'
+                    ? 'font-display text-4xl font-normal leading-[1.06] tracking-[-0.025em] sm:text-5xl lg:text-6xl'
+                    : 'font-sans text-3xl font-medium leading-[1.12] tracking-[-0.02em] sm:text-5xl'
+                }`}
+              >
+                {t('ovHeroTitle')}
+              </h1>
+              <p className="mt-5 max-w-[36rem] text-lg leading-7 text-muted">
+                {t('ovHeroSubtitle')}
+              </p>
+
+              <div className="mt-7 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                {isAuthenticated && user ? (
+                  <>
+                    <Link to={getDashboardPath(user.role)} className="btn btn-primary btn-lg w-full sm:w-auto">
+                      {t('ovGoPortal')}
+                    </Link>
+                    <Link to="/doctors" className="btn btn-secondary btn-lg w-full sm:w-auto">
+                      {t('ovHeroBrowseDoctors')}
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      to={targetFor('/patient/book-token', 'patient')}
+                      className="btn btn-primary btn-lg w-full sm:w-auto"
+                    >
+                      {t('ovHeroMainCta')}
+                    </Link>
+                    <Link to="/doctors" className="btn btn-secondary btn-lg w-full sm:w-auto">
+                      {t('ovHeroBrowseDoctors')}
+                    </Link>
+                  </>
+                )}
+              </div>
+
+              <p className="mt-3 max-w-[36rem] text-xs leading-5 text-faint">
+                {t('ovFamilyNote')}
+              </p>
+
+              <ul className="mt-8 grid gap-x-8 gap-y-4 border-t border-hairline pt-6 sm:grid-cols-2">
+                {FACTS.map(({ icon: Icon, key }) => (
+                  <li key={key} className="flex items-start gap-2.5 text-sm text-ink">
+                    <Icon size={16} strokeWidth={1.5} className="mt-0.5 shrink-0 text-faint" aria-hidden="true" />
+                    <span>{t(key)}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
 
-            <p className="mt-3 max-w-[34rem] text-xs leading-[18px] text-muted">
-              {t('ovFamilyNote')}
-            </p>
-
-            <ul className="mt-8 grid gap-x-8 gap-y-4 border-t border-hairline pt-6 sm:grid-cols-2">
-              {FACTS.map(({ icon: Icon, key }) => (
-                <li key={key} className="flex items-start gap-3 text-sm leading-5 text-ink">
-                  <Icon size={16} strokeWidth={1.5} className="mt-0.5 shrink-0 text-faint" aria-hidden="true" />
-                  {t(key)}
-                </li>
-              ))}
-            </ul>
+            <QueuePreview className="mx-auto w-full max-w-[560px]" />
           </div>
-
-          <QueuePreview className="mx-auto w-full max-w-[560px]" />
         </div>
       </section>
 
       {/* The five parts of a visit */}
-      <section className="border-t border-hairline bg-page">
-        <div className="page py-12">
-          <h2 className="text-2xl font-semibold tracking-[-0.02em] text-ink">{t('ovCoversTitle')}</h2>
+      <section className="bg-card">
+        <div className="page py-14 lg:py-16">
+          <h2 className="text-2xl font-medium tracking-[-0.015em] text-ink">{t('ovCoversTitle')}</h2>
           <p className="mt-1 text-sm text-muted">{t('ovCoversDesc')}</p>
 
-          <div className="mt-6 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="mt-8 grid gap-x-8 gap-y-8 sm:grid-cols-2 lg:grid-cols-5">
             {VISIT_PARTS.map(({ icon: Icon, titleKey, textKey, path, role, staffOnly }) => (
-              <Link key={titleKey} to={targetFor(path, role)} className="group flex flex-col rounded-lg">
-                <div className="flex items-center justify-between gap-2">
+              <Link key={titleKey} to={targetFor(path, role)} className="group flex h-full flex-col rounded-lg">
+                <div className="flex h-6 items-center justify-between gap-2">
                   <Icon size={18} strokeWidth={1.5} className="text-muted" aria-hidden="true" />
-                  {staffOnly && (
-                    <span className="badge badge-neutral">{t('ovStaffBadge')}</span>
-                  )}
+                  {staffOnly && <span className="badge badge-neutral">{t('ovStaffBadge')}</span>}
                 </div>
-                <h3 className="mt-3 text-sm font-semibold text-ink">{t(titleKey)}</h3>
-                <p className="mt-1 flex-1 text-sm leading-5 text-muted">{t(textKey)}</p>
-                <span className="mt-2 inline-block text-sm font-medium text-cobalt">
+                <h3 className="mt-3 text-sm font-medium text-ink">{t(titleKey)}</h3>
+                <p className="mt-1 flex-1 text-sm text-muted">{t(textKey)}</p>
+                <span className="mt-3 inline-block text-sm font-medium text-cobalt group-hover:underline">
                   {isAuthenticated && user
                     ? t('ovOpenCta')
                     : staffOnly
@@ -257,10 +345,10 @@ const HospitalOverview = () => {
       </section>
 
       {/* Sign-in entry for each workspace */}
-      <section className="border-t border-hairline bg-card">
-        <div className="page py-12">
+      <section className="border-t border-hairline bg-page">
+        <div className="page py-14 lg:py-16">
           <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
-            <h2 className="text-2xl font-semibold tracking-[-0.02em] text-ink">{t('ovWorkspacesTitle')}</h2>
+            <h2 className="text-2xl font-medium tracking-[-0.015em] text-ink">{t('ovWorkspacesTitle')}</h2>
             <p className="text-sm text-muted">{t('ovWorkspacesDesc')}</p>
           </div>
 
@@ -270,17 +358,17 @@ const HospitalOverview = () => {
                 <Link
                   key={role}
                   to={targetFor(path, role)}
-                  className="group flex flex-col bg-card p-5 transition-colors hover:bg-raised"
+                  className="group flex h-full flex-col bg-card p-5 transition-colors hover:bg-raised"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex h-6 items-center justify-between gap-2">
                     <Icon size={18} strokeWidth={1.5} className="text-muted" aria-hidden="true" />
-                    <span className="badge badge-neutral">
-                      {staffOnly ? t('ovStaffBadge') : t('ovPatientBadge')}
-                    </span>
+                    {staffOnly && <span className="badge badge-neutral">{t('ovStaffBadge')}</span>}
                   </div>
-                  <h3 className="mt-3 text-sm font-semibold text-ink">{t(titleKey)}</h3>
-                  <p className="mt-1 flex-1 text-sm leading-5 text-muted">{t(textKey)}</p>
-                  <span className="mt-4 inline-block text-sm font-medium text-cobalt">{t(linkKey)}</span>
+                  <h3 className="mt-3 text-sm font-medium text-ink">{t(titleKey)}</h3>
+                  <p className="mt-1 flex-1 text-sm text-muted">{t(textKey)}</p>
+                  <span className="mt-4 inline-block text-sm font-medium text-cobalt group-hover:underline">
+                    {t(linkKey)}
+                  </span>
                 </Link>
               ))}
             </div>
