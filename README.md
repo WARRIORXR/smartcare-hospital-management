@@ -68,7 +68,7 @@ The administrator pages (`/admin/dashboard`, `/admin/analytics`, `/admin/manage`
 | :--- | :--- |
 | `frontend/src/App.jsx` | Client router, lazy-loaded route chunks (`React.lazy` + `Suspense`), and role-based `ProtectedRoute` guards |
 | `frontend/src/pages/` | Role portals under `public/`, `patient/`, `doctor/`, `reception/`, `admin/`, `beds/`, `bloodbank/`, `billing/`, `records/`, plus `Login`, `Register`, `ForgotPassword`, `ResetPassword`, `NotFound` |
-| `frontend/src/components/common/` | Shared UI (`Navbar`, `QueuePreview`, `TokenTicket`, `CareTimeline`, `Modal`, `ConfirmDialog`, `LanguageSwitcher`, `PatientJourneyModal`, `ErrorBoundary`) |
+| `frontend/src/components/common/` | Shared UI (`Navbar`, `QueuePreview`, `TokenTicket`, `CareTimeline`, `Modal`, `ConfirmDialog`, `LanguageSwitcher`, `BloodRequestModal`, `PatientJourneyModal`, `ErrorBoundary`) |
 | `frontend/src/services/` | Axios client with `/api` base URL and JWT refresh rotation (`api.js`), plus module API clients |
 | `frontend/public/` | Cloudflare Pages security headers (`_headers`) and `/api/*` Worker routing rules (`_routes.json`) |
 | `worker/src/index.ts` | Hono application entrypoint, CORS, structured logging, error handler, `/api/health`, and route mounts |
@@ -76,7 +76,6 @@ The administrator pages (`/admin/dashboard`, `/admin/analytics`, `/admin/manage`
 | `worker/src/routes/` | REST endpoints: `accounts.ts`, `opd.ts`, `beds.ts`, `bloodbank.ts`, `records.ts`, `billing.ts` |
 | `worker/migrations/` | D1 schema (`0001_schema.sql` — 23 tables) and synthetic seed (`0002_seed.sql`) |
 | `wrangler.jsonc` | Cloudflare Pages build directory (`frontend/dist`), D1 binding (`DB` → `smartcare-db`), and `vars` (`DEMO_MODE`, `ALLOW_DEMO_ADMIN`) |
-| `unslop-story/` | Interactive UI transformation story (`story.html`) and rendered MP4 preview (`unslop-story.mp4`) |
 | `DEPLOYMENT.md` | Cloudflare D1 migration, `JWT_SECRET` provisioning, deployment, and admin setup guide |
 
 ```mermaid

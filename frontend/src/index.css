@@ -151,20 +151,6 @@
     @apply bg-raised text-ink;
   }
 
-  .btn-ink {
-    @apply bg-ink text-white;
-  }
-  .btn-ink:hover:not(:disabled) {
-    background-color: #2B303A;
-  }
-
-  .btn-success {
-    @apply bg-success text-white;
-  }
-  .btn-success:hover:not(:disabled) {
-    @apply bg-success-hover;
-  }
-
   .btn-danger {
     @apply bg-danger text-white;
   }
@@ -232,15 +218,6 @@
   .card {
     @apply bg-card rounded-xl;
     box-shadow: inset 0 0 0 1px var(--color-hairline);
-  }
-
-  .card-hover {
-    transition-property: box-shadow, background-color;
-    transition-duration: 160ms;
-    transition-timing-function: var(--ease-out);
-  }
-  .card-hover:hover {
-    box-shadow: inset 0 0 0 1px var(--color-hairline-strong), 0 1px 2px rgba(31, 27, 22, 0.05);
   }
 
   .card-header {
@@ -315,12 +292,6 @@
   /* ---------- Notice banners ---------- */
   .alert {
     @apply flex items-start gap-2.5 rounded-lg px-4 py-3 text-sub text-ink;
-  }
-  .alert-accent {
-    @apply bg-cobalt-tint;
-  }
-  .alert-success {
-    @apply bg-success-tint;
   }
   .alert-warning {
     @apply bg-warning-tint;

@@ -141,7 +141,7 @@ const PublicDisplayScreen = () => {
     <div className="flex flex-1 flex-col justify-between bg-[var(--color-dark-page)] text-[var(--color-dark-ink)]">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--color-dark-hairline)] px-6 py-4 sm:px-10">
         <div>
-          <p className="text-xl font-medium sm:text-2xl">SmartCare Hospital</p>
+          <h1 className="text-xl font-medium sm:text-2xl">SmartCare Hospital</h1>
           <p className="mt-0.5 text-sm text-[var(--color-dark-muted)]">
             {[doctor?.department || 'Outpatient department', doctor?.name].filter(Boolean).join(' · ')}
           </p>
