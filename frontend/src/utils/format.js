@@ -60,3 +60,22 @@ export const humanize = (value) => {
   const text = String(value).replace(/[_-]+/g, ' ').trim();
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
+
+export const GENDER_LABELS = {
+  M: 'Male',
+  F: 'Female',
+  O: 'Other',
+  prefer_not_to_say: 'Prefer not to say',
+};
+
+/** Prefix bare room numbers/codes with "Room ", leaving existing prefixes alone. */
+export const formatRoom = (value) => {
+  if (!value) return '';
+  const text = String(value);
+  return /^room\s/i.test(text) ? text : `Room ${text}`;
+};
+
+/** Encoded QR string shared between the booked pass and active token views. */
+export const tokenQrValue = (token, patientCodeFallback) =>
+  token?.qr_data ||
+  `SMARTCARE|TOKEN:${token.token_code}|PATIENT:${token.patient_code || patientCodeFallback || 'PAT'}|ROOM:${token.room_number || 'OPD'}|DATE:${token.appointment_date || ''}`;

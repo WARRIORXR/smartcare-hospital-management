@@ -1,7 +1,7 @@
 /**
  * src/components/common/LanguageSwitcher.jsx
  * ------------------------------------------
- * One compact switcher for English, Hindi and Punjabi, shared by every page.
+ * Compact switcher for English and Hindi, shared by every page.
  */
 
 import React from 'react';
@@ -10,7 +10,6 @@ import { useLanguage } from '../../context/LanguageContext';
 const OPTIONS = [
   { code: 'en', label: 'EN', ariaKey: 'langNameEn' },
   { code: 'hi', label: 'हिं', ariaKey: 'langNameHi' },
-  { code: 'pa', label: 'ਪੰ', ariaKey: 'langNamePa' },
 ];
 
 const LanguageSwitcher = ({ className = '' }) => {

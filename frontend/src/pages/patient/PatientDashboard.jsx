@@ -15,9 +15,8 @@ import opdService from '../../services/opdService';
 import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
 import TokenTicket from '../../components/common/TokenTicket';
-import { formatTime } from '../../utils/format';
+import { formatTime, GENDER_LABELS, tokenQrValue } from '../../utils/format';
 
-const GENDER_LABEL = { M: 'Male', F: 'Female', O: 'Other', prefer_not_to_say: 'Prefer not to say' };
 const TOKEN_STATUS = { waiting: 'Waiting', called: 'Called', in_progress: 'In consultation' };
 const PRIORITY_BADGE = { emergency: ['Emergency', 'badge-danger'], senior_citizen: ['Senior citizen', 'badge-warning'] };
 
@@ -186,7 +185,7 @@ const PatientDashboard = () => {
                     {statusLabel}
                   </span>
                 }
-                qrValue={`SMARTCARE|TOKEN:${activeToken.token_code}|PATIENT:${patientCode}|ROOM:${activeToken.room_number || 'OPD'}|DATE:${activeToken.appointment_date || ''}`}
+                qrValue={tokenQrValue(activeToken, patientCode)}
                 facts={[
                   {
                     label: t('queuePosition'),
@@ -263,7 +262,7 @@ const PatientDashboard = () => {
             </div>
             <dl className="divide-y divide-hairline">
               <DetailRow label={t('portalFieldBloodGroup')} value={profile?.blood_group || user?.blood_group || 'Not recorded'} />
-              <DetailRow label={t('portalFieldGender')} value={GENDER_LABEL[profile?.gender] || 'Not recorded'} />
+              <DetailRow label={t('portalFieldGender')} value={GENDER_LABELS[profile?.gender] || 'Not recorded'} />
               <DetailRow label={t('portalFieldMobile')} value={user?.phone || 'Not recorded'} />
             </dl>
           </div>

@@ -30,7 +30,6 @@ import {
   getClientIp,
   isAdminUser,
   isAnyStaffUser,
-  isClinicalStaffUser,
   loadAuthUserById,
   nowIso,
   parseIntId,
@@ -42,7 +41,7 @@ import {
   fail,
 } from '../utils';
 
-export async function computeAnalyticsData(db: D1Database): Promise<AnalyticsReportPayload> {
+async function computeAnalyticsData(db: D1Database): Promise<AnalyticsReportPayload> {
   const today = todayIstDate();
   const todayTokens = (
     await db.prepare('SELECT status, department_id, created_at, updated_at FROM opd_tokens WHERE appointment_date = ?').bind(today).all<Record<string, unknown>>()

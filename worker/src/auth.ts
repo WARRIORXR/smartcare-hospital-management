@@ -95,7 +95,7 @@ export function validatePasswordComplexity(
   return errors;
 }
 
-export interface JwtClaims {
+interface JwtClaims {
   token_type: 'access' | 'refresh';
   user_id: number;
   username: string;
@@ -117,7 +117,7 @@ async function getHmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
-export async function signJwt(claims: JwtClaims, secret: string): Promise<string> {
+async function signJwt(claims: JwtClaims, secret: string): Promise<string> {
   const header = strToBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const payload = strToBase64Url(JSON.stringify(claims));
   const data = `${header}.${payload}`;

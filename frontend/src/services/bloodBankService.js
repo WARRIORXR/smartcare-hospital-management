@@ -25,11 +25,6 @@ export const bloodBankService = {
     return response.data;
   },
 
-  addBatch: async (batchData) => {
-    const response = await api.post('/bloodbank/batches/', batchData);
-    return response.data;
-  },
-
   // Donors
   getDonors: async (params = {}) => {
     const response = await api.get('/bloodbank/donors/', { params });
@@ -38,13 +33,6 @@ export const bloodBankService = {
 
   registerDonor: async (donorData) => {
     const response = await api.post('/bloodbank/donors/', donorData);
-    return response.data;
-  },
-
-  getMatchingDonors: async (bloodGroup, city = '') => {
-    const response = await api.get('/bloodbank/donors/matching/', {
-      params: { blood_group: bloodGroup, city },
-    });
     return response.data;
   },
 

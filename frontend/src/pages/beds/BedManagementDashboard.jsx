@@ -16,7 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import bedService from '../../services/bedService';
 import hospitalService from '../../services/hospitalService';
 import opdService from '../../services/opdService';
-import bloodBankService from '../../services/bloodBankService';
+import BloodRequestModal from '../../components/common/BloodRequestModal';
 import PatientJourneyModal from '../../components/common/PatientJourneyModal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Modal from '../../components/common/Modal';
@@ -25,7 +25,6 @@ import { apiErrorMessage } from '../../services/api';
 import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
 import { formatDateTime, humanize } from '../../utils/format';
-import { BLOOD_GROUPS, PURPOSES, URGENCY } from '../../utils/blood';
 
 const WARD_TYPE_LABELS = {
   general: 'General ward',
@@ -130,17 +129,7 @@ const BedManagementDashboard = () => {
     attending_doctor_id: '',
   });
 
-  const [showBloodModal, setShowBloodModal] = useState(false);
-  const [bloodForm, setBloodForm] = useState({
-    patient_id: '',
-    patient_name: '',
-    blood_group: 'O+',
-    hospital_ward: '',
-    units_required: 1,
-    priority: 'urgent',
-    purpose: 'surgery',
-    notes: '',
-  });
+  const [bloodTarget, setBloodTarget] = useState(null);
 
   const [journeyModalOpen, setJourneyModalOpen] = useState(false);
   const [journeyPatientId, setJourneyPatientId] = useState(null);
@@ -339,37 +328,14 @@ const BedManagementDashboard = () => {
     }
   };
 
-  // ─── CROSS-MODULE 2: BLOOD REQUEST FOR INPATIENT ───
-  // The group stays empty when the patient's group is not on record, so it is
-  // chosen rather than assumed.
   const openBloodModalForInpatient = (patientId, patientName, bloodGroup, wardLocation) => {
-    setBloodForm({
+    setBloodTarget({
       patient_id: patientId || '',
       patient_name: patientName || '',
-      blood_group: BLOOD_GROUPS.includes(bloodGroup) ? bloodGroup : '',
+      blood_group: bloodGroup || '',
       hospital_ward: wardLocation || '',
-      units_required: 1,
-      priority: 'urgent',
-      purpose: 'surgery',
       notes: `Requested for inpatient in ${wardLocation}`,
     });
-    setShowBloodModal(true);
-  };
-
-  const handleBloodSubmit = async (e) => {
-    e.preventDefault();
-    if (!bloodForm.blood_group) {
-      showToast('Choose the blood group.', 'error');
-      return;
-    }
-    try {
-      await bloodBankService.createRequest(bloodForm);
-      showToast(`Blood request for ${bloodForm.units_required} ${bloodForm.units_required === 1 ? 'unit' : 'units'} of ${bloodForm.blood_group} sent.`, 'success');
-      setShowBloodModal(false);
-    } catch (err) {
-      console.error('Failed to submit blood request', err);
-      showToast(apiErrorMessage(err, 'Could not send the blood request.'), 'error');
-    }
   };
 
   // ─── CROSS-MODULE 3: VIEW COMPLETE PATIENT JOURNEY ───
@@ -1428,116 +1394,17 @@ const BedManagementDashboard = () => {
         </form>
       </Modal>
 
-      {/* ───────────────────────────────────────────────────────────── */}
-      {/* Cross-Module Modal: Quick Blood Request for Inpatient */}
-      {/* ───────────────────────────────────────────────────────────── */}
-      <Modal
-        open={showBloodModal}
-        onClose={() => setShowBloodModal(false)}
-        title="Request blood"
-        subtitle={bloodForm.patient_name ? `For ${bloodForm.patient_name}` : null}
-        footer={
-          <>
-            <button type="button" onClick={() => setShowBloodModal(false)} className="btn btn-secondary">
-              Cancel
-            </button>
-            <button type="submit" form="blood-form" className="btn btn-primary">
-              Send request
-            </button>
-          </>
-        }
-      >
-        <form id="blood-form" onSubmit={handleBloodSubmit} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="blood-group" className="label">
-                Blood group
-              </label>
-              <select
-                id="blood-group"
-                required
-                value={bloodForm.blood_group}
-                onChange={(e) => setBloodForm({ ...bloodForm, blood_group: e.target.value })}
-                className="input font-mono font-medium"
-              >
-                <option value="">Choose</option>
-                {BLOOD_GROUPS.map((bg) => (
-                  <option key={bg} value={bg}>
-                    {bg}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="blood-units" className="label">
-                Units
-              </label>
-              <input
-                id="blood-units"
-                type="number"
-                min="1"
-                max="10"
-                required
-                value={bloodForm.units_required}
-                onChange={(e) => setBloodForm({ ...bloodForm, units_required: Number(e.target.value) })}
-                className="input font-mono"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="blood-urgency" className="label">
-                Urgency
-              </label>
-              <select
-                id="blood-urgency"
-                value={bloodForm.priority}
-                onChange={(e) => setBloodForm({ ...bloodForm, priority: e.target.value })}
-                className="input"
-              >
-                {URGENCY.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="blood-place" className="label">
-                Ward or bed
-              </label>
-              <input
-                id="blood-place"
-                type="text"
-                value={bloodForm.hospital_ward}
-                onChange={(e) => setBloodForm({ ...bloodForm, hospital_ward: e.target.value })}
-                className="input"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="blood-purpose" className="label">
-              Purpose
-            </label>
-            <select
-              id="blood-purpose"
-              value={bloodForm.purpose}
-              onChange={(e) => setBloodForm({ ...bloodForm, purpose: e.target.value })}
-              className="input"
-            >
-              {PURPOSES.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </form>
-      </Modal>
+      <BloodRequestModal
+        target={bloodTarget}
+        onClose={() => setBloodTarget(null)}
+        idPrefix="bed"
+        onSuccess={(_res, submitted) => {
+          showToast(
+            `Blood request for ${submitted.units_required} ${submitted.units_required === 1 ? 'unit' : 'units'} of ${submitted.blood_group} sent.`,
+            'success'
+          );
+        }}
+      />
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* Cross-Module Modal: Unified Patient Medical Journey */}

@@ -34,11 +34,6 @@ export const hospitalService = {
     return response.data;
   },
 
-  getDoctorById: async (id) => {
-    const response = await api.get(`/accounts/doctors/${id}/`);
-    return response.data;
-  },
-
   createDoctor: async (doctorData) => {
     const response = await api.post('/accounts/doctors/', doctorData);
     return response.data;
@@ -76,11 +71,6 @@ export const hospitalService = {
   },
 
   // Doctor Feedback / Patient Ratings
-  getFeedback: async (params = {}) => {
-    const response = await api.get('/accounts/feedback/', { params });
-    return response.data;
-  },
-
   submitFeedback: async (feedbackData) => {
     const response = await api.post('/accounts/feedback/', feedbackData);
     return response.data;

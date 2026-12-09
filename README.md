@@ -226,7 +226,7 @@ Sign in as `reception.desk` (`Reception@Demo26`) and visit `/admin/dashboard` or
 3. **Demo password reset**: With `DEMO_MODE=true`, password-reset requests return the reset link in the API response because no email provider is attached.
 4. **No Worker auth rate limiting**: Repeated failed sign-in attempts are audited but not rate-limited in the Worker.
 5. **No Worker automated tests**: `npm run typecheck` and `oxlint` run in CI, while automated backend integration tests were retired with the legacy Django backend.
-6. **Partial translation coverage**: English, Hindi, and Punjabi translations cover shared labels and navigation via `LanguageSwitcher`; full page prose remains primarily English.
+6. **Partial translation coverage**: English and Hindi translations cover shared labels and navigation via `LanguageSwitcher`; full page prose remains primarily English.
 7. **Demo-grade data**: Real patient deployments would require disabling `DEMO_MODE`, removing `0002_seed.sql`, tightening CSP (`_headers`), adding MFA, and conducting compliance/security review.
 
 ---

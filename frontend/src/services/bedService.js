@@ -13,45 +13,15 @@ export const bedService = {
     return response.data;
   },
 
-  // Ward CRUD
-  getWards: async (params = {}) => {
-    const response = await api.get('/beds/wards/', { params });
-    return response.data;
-  },
-
-  getWard: async (id) => {
-    const response = await api.get(`/beds/wards/${id}/`);
-    return response.data;
-  },
-
+  // Ward creation
   createWard: async (wardData) => {
     const response = await api.post('/beds/wards/', wardData);
     return response.data;
   },
 
-  updateWard: async (id, wardData) => {
-    const response = await api.put(`/beds/wards/${id}/`, wardData);
-    return response.data;
-  },
-
-  deleteWard: async (id) => {
-    const response = await api.delete(`/beds/wards/${id}/`);
-    return response.data;
-  },
-
-  // Bed CRUD
-  getBeds: async (params = {}) => {
-    const response = await api.get('/beds/', { params });
-    return response.data;
-  },
-
+  // Bed management
   createBed: async (bedData) => {
     const response = await api.post('/beds/', bedData);
-    return response.data;
-  },
-
-  updateBed: async (id, bedData) => {
-    const response = await api.put(`/beds/${id}/`, bedData);
     return response.data;
   },
 
@@ -66,11 +36,6 @@ export const bedService = {
   },
 
   // Inpatient Admissions
-  getAdmissions: async () => {
-    const response = await api.get('/beds/admissions/');
-    return response.data;
-  },
-
   getActiveAdmissions: async (params = {}) => {
     const response = await api.get('/beds/admissions/active/', { params });
     return response.data;
@@ -78,11 +43,6 @@ export const bedService = {
 
   autoAdmitPatient: async (admissionData) => {
     const response = await api.post('/beds/admissions/auto-admit/', admissionData);
-    return response.data;
-  },
-
-  admitPatient: async (admissionData) => {
-    const response = await api.post('/beds/admissions/', admissionData);
     return response.data;
   },
 

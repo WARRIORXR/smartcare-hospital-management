@@ -15,19 +15,12 @@ import opdService from '../../services/opdService';
 import hospitalService from '../../services/hospitalService';
 import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
-import { formatDate, formatClock, humanize } from '../../utils/format';
+import { formatDate, formatClock, formatRoom, humanize } from '../../utils/format';
 
 const CLOCK = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 const CONTROL =
   'flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/10 px-3 text-sub font-medium transition-colors';
-
-// Room numbers arrive as "Room 101" or "101"; show either as "Room 101".
-const roomLabel = (value) => {
-  if (!value) return '';
-  const text = String(value);
-  return /^room\s/i.test(text) ? text : `Room ${text}`;
-};
 
 const PublicDisplayScreen = () => {
   const { user, isAuthenticated, loading: authLoading, getDashboardPath } = useAuth();
@@ -84,7 +77,7 @@ const PublicDisplayScreen = () => {
       if (currentCode && currentCode !== lastAnnouncedTokenRef.current) {
         lastAnnouncedTokenRef.current = currentCode;
         if (soundEnabled && 'speechSynthesis' in window) {
-          const room = roomLabel(data.doctor?.room_number) || 'the clinic';
+          const room = formatRoom(data.doctor?.room_number) || 'the clinic';
           const utterance = new SpeechSynthesisUtterance(`Token number ${currentCode}. Please proceed to ${room}.`);
           utterance.rate = 0.9;
           window.speechSynthesis.speak(utterance);
@@ -141,7 +134,7 @@ const PublicDisplayScreen = () => {
   const doctor = displayData?.doctor;
   const nowServing = displayData?.now_serving;
   const nextTokens = displayData?.next_tokens || [];
-  const room = roomLabel(doctor?.room_number);
+  const room = formatRoom(doctor?.room_number);
   const selectedId = doctorId || activeDoctorId;
 
   return (
@@ -224,7 +217,7 @@ const PublicDisplayScreen = () => {
                 }`}
               >
                 {d.doctor_name}
-                {d.room_number ? ` (${roomLabel(d.room_number)})` : ''}
+                {d.room_number ? ` (${formatRoom(d.room_number)})` : ''}
               </button>
             );
           })}

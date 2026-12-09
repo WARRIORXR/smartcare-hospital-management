@@ -3,7 +3,6 @@ import { requireAuth } from '../auth';
 import { STANDARD_TIME_SLOTS, fetchTokensDetailed } from '../serializers';
 import {
   AppEnv,
-  addDaysDateStr,
   daysBetweenYmd,
   formatDisplayDate,
   formatIstTime,
@@ -20,7 +19,7 @@ import {
 const PRIORITY_SQL = "CASE priority WHEN 'emergency' THEN 1 WHEN 'senior_citizen' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END";
 const PRIORITY_ALIAS_SQL = "CASE t.priority WHEN 'emergency' THEN 1 WHEN 'senior_citizen' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END";
 
-export async function dispatchQueueProximityNotifications(db: D1Database, doctorId: number, appointmentDate: string): Promise<number> {
+async function dispatchQueueProximityNotifications(db: D1Database, doctorId: number, appointmentDate: string): Promise<number> {
   const docRow = await db
     .prepare(
       `SELECT d.room_number, u.first_name, u.last_name, u.username

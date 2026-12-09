@@ -20,7 +20,7 @@ import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import TokenTicket from '../../components/common/TokenTicket';
-import { formatDate, formatClock, humanize } from '../../utils/format';
+import { formatDate, formatClock, formatRoom, humanize, tokenQrValue } from '../../utils/format';
 
 const ACTIVE_STATUSES = ['waiting', 'called', 'in_progress'];
 const STATUS_BADGE = {
@@ -34,17 +34,6 @@ const STATUS_BADGE = {
 };
 // Assumes 15 minutes per patient when a doctor has not set an average.
 const DEFAULT_CONSULT_MINUTES = 15;
-
-const qrPayloadFor = (token) =>
-  token.qr_data ||
-  `SMARTCARE|TOKEN:${token.token_code}|PATIENT:${token.patient_code || 'PAT'}|ROOM:${token.room_number || 'OPD'}|DATE:${token.appointment_date || ''}`;
-
-// Room numbers arrive as "Room 101" or "101"; show either as "Room 101".
-const roomLabel = (token) => {
-  if (!token.room_number) return null;
-  const text = String(token.room_number);
-  return /^room\s/i.test(text) ? text : `Room ${text}`;
-};
 
 const whenLabel = (token) =>
   [formatDate(token.appointment_date), token.time_slot ? formatClock(token.time_slot) : null].filter(Boolean).join(', ');
@@ -106,7 +95,7 @@ const MyTokens = () => {
           label: t('passesPositionLabel'),
           value: token.status === 'called' ? t('portalPositionBeingCalled') : t('passesWithDoctor'),
         },
-        { label: t('passesWhereLabel'), value: roomLabel(token) || t('passesClinicFallback') },
+        { label: t('passesWhereLabel'), value: formatRoom(token.room_number) || t('passesClinicFallback') },
         { label: t('portalFieldDate'), value: when },
       ];
     }
@@ -259,8 +248,8 @@ const MyTokens = () => {
                   tokenCode={token.token_code}
                   doctorName={token.doctor_name}
                   department={tDept(token.department_name)}
-                  roomNumber={roomLabel(token)}
-                  qrValue={qrPayloadFor(token)}
+                  roomNumber={formatRoom(token.room_number) || null}
+                  qrValue={tokenQrValue(token)}
                   notchColor="var(--color-page)"
                   badge={
                     <span className="flex flex-wrap gap-1.5">
@@ -275,7 +264,7 @@ const MyTokens = () => {
 
                 {token.status === 'called' && (
                   <p className="rounded-lg bg-cobalt-tint px-3.5 py-2.5 text-sub text-ink">
-                    {t('portalGoToClinic', { room: roomLabel(token) || t('passesClinicFallback') })}
+                    {t('portalGoToClinic', { room: formatRoom(token.room_number) || t('passesClinicFallback') })}
                   </p>
                 )}
 
@@ -353,7 +342,7 @@ const MyTokens = () => {
             </span>
 
             <div className="mt-4 inline-block rounded-xl bg-white p-3 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
-              <QRCodeSVG value={qrPayloadFor(enlargedToken)} size={200} level="H" />
+              <QRCodeSVG value={tokenQrValue(enlargedToken)} size={200} level="H" />
             </div>
             <p className="mt-2 text-xs text-faint">{t('passesScanCheckIn')}</p>
 
@@ -364,7 +353,7 @@ const MyTokens = () => {
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">{t('passesFieldRoom')}</dt>
-                <dd className="text-ink">{roomLabel(enlargedToken) || '—'}</dd>
+                <dd className="text-ink">{formatRoom(enlargedToken.room_number) || '—'}</dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">{t('passesFieldDate')}</dt>

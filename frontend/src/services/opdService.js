@@ -29,11 +29,6 @@ export const opdService = {
     return response.data;
   },
 
-  getTokenById: async (id) => {
-    const response = await api.get(`/opd/tokens/${id}/`);
-    return response.data;
-  },
-
   cancelToken: async (id) => {
     const response = await api.post(`/opd/tokens/${id}/cancel/`);
     return response.data;

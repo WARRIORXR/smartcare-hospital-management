@@ -39,16 +39,6 @@ export const authService = {
     const response = await api.get('/accounts/profile/');
     return response.data;
   },
-
-  getDepartments: async () => {
-    const response = await api.get('/accounts/departments/');
-    return response.data;
-  },
-
-  refreshToken: async (refresh) => {
-    const response = await api.post('/auth/refresh/', { refresh });
-    return response.data;
-  },
 };
 
 export default authService;

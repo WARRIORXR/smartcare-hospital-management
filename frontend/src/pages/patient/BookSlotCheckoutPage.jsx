@@ -16,7 +16,7 @@ import opdService from '../../services/opdService';
 import { apiErrorMessage } from '../../services/api';
 import PageLoader from '../../components/common/PageLoader';
 import TokenTicket from '../../components/common/TokenTicket';
-import { formatClock, formatDate, formatMoney, formatWeekday, humanize } from '../../utils/format';
+import { formatClock, formatDate, formatMoney, formatRoom, formatWeekday, humanize, tokenQrValue } from '../../utils/format';
 
 const PRIORITY_OPTIONS = [
   { id: 'normal', label: 'Normal', desc: 'Join the queue in turn' },
@@ -45,17 +45,6 @@ const getNextSevenDays = () => {
   }
   return days;
 };
-
-// Room numbers arrive as "Room 101" or "101"; show either as "Room 101".
-const roomLabel = (value) => {
-  if (!value) return null;
-  const text = String(value);
-  return /^room\s/i.test(text) ? text : `Room ${text}`;
-};
-
-const samePayloadAsPasses = (token) =>
-  token.qr_data ||
-  `SMARTCARE|TOKEN:${token.token_code}|PATIENT:${token.patient_code || 'PAT'}|ROOM:${token.room_number || 'OPD'}|DATE:${token.appointment_date || ''}`;
 
 const OPTION =
   'cursor-pointer rounded-lg p-3 text-left transition-colors shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]';
@@ -189,8 +178,8 @@ const BookSlotCheckoutPage = () => {
             tokenCode={confirmedToken.token_code}
             doctorName={confirmedToken.doctor_name}
             department={confirmedToken.department_name || selectedDoctor?.department_name}
-            roomNumber={roomLabel(confirmedToken.room_number)}
-            qrValue={samePayloadAsPasses(confirmedToken)}
+            roomNumber={formatRoom(confirmedToken.room_number) || null}
+            qrValue={tokenQrValue(confirmedToken)}
             facts={[
               { label: 'When', value: when },
               { label: 'Position', value: confirmedToken.queue_position ? `#${confirmedToken.queue_position}` : 'Set at the desk' },
@@ -226,7 +215,7 @@ const BookSlotCheckoutPage = () => {
   const summary = [
     ['Patient', user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user?.username],
     ['Doctor', selectedDoctor?.doctor_name || 'Not chosen yet'],
-    ['Room', roomLabel(selectedDoctor?.room_number) || 'Not assigned'],
+    ['Room', formatRoom(selectedDoctor?.room_number) || 'Not assigned'],
     ['When', `${formatDate(appointmentDate)}${timeSlot ? `, ${formatClock(timeSlot)}` : appointmentDate === todayStr ? ', any time today' : ''}`],
     ['Priority', priorityLabel],
   ];
@@ -283,7 +272,7 @@ const BookSlotCheckoutPage = () => {
                 </select>
                 {selectedDoctor && (
                   <p className="field-hint">
-                    {[roomLabel(selectedDoctor.room_number), `${selectedDoctor.avg_consult_minutes || 15} min per visit`, `₹${selectedDoctor.consultation_fee}`]
+                    {[formatRoom(selectedDoctor.room_number), `${selectedDoctor.avg_consult_minutes || 15} min per visit`, `₹${selectedDoctor.consultation_fee}`]
                       .filter(Boolean)
                       .join(' · ')}
                   </p>

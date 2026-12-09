@@ -15,12 +15,12 @@ import bedService from '../../services/bedService';
 import bloodBankService from '../../services/bloodBankService';
 import hospitalService from '../../services/hospitalService';
 import Modal from '../../components/common/Modal';
+import BloodRequestModal from '../../components/common/BloodRequestModal';
 import PatientJourneyModal from '../../components/common/PatientJourneyModal';
 import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
-import { BLOOD_GROUPS, PURPOSES, URGENCY } from '../../utils/blood';
-import { CircleAlert, CircleCheck, Phone, RefreshCw, Siren, X } from 'lucide-react';
-import { formatDate, formatDateTime, toDateInput } from '../../utils/format';
+import { CircleAlert, CircleCheck, RefreshCw, X } from 'lucide-react';
+import { formatDate, formatDateTime, GENDER_LABELS, toDateInput } from '../../utils/format';
 import { apiErrorMessage } from '../../services/api';
 
 // The same four ward types the ward beds page offers
@@ -74,18 +74,7 @@ const DoctorDashboard = () => {
   const [dischargeNotes, setDischargeNotes] = useState('');
 
   // 3. Blood Request Modal State (Connected to Patient ID)
-  const [showBloodModal, setShowBloodModal] = useState(false);
-  const [patientForBlood, setPatientForBlood] = useState(null);
-  const [bloodModalLoading, setBloodModalLoading] = useState(false);
-  const [bloodModalResult, setBloodModalResult] = useState(null);
-  const [bloodForm, setBloodForm] = useState({
-    blood_group: 'O+',
-    units_required: 1,
-    priority: 'normal', // 'normal' | 'urgent' | 'emergency'
-    hospital_ward: 'General Ward',
-    purpose: 'surgery',
-    notes: '',
-  });
+  const [bloodTarget, setBloodTarget] = useState(null);
 
   // 4. Unified Patient Journey Modal State (Modules 1-5)
   const [journeyPatientId, setJourneyPatientId] = useState(null);
@@ -351,14 +340,7 @@ const DoctorDashboard = () => {
   // ─── 3. REQUEST BLOOD (BLOOD BANK MODULE LINKED BY PATIENT ID) ───
   const handleOpenBloodModal = (patientOrToken) => {
     setDialogError('');
-    setPatientForBlood(patientOrToken);
-    setBloodModalResult(null);
 
-    // The group stays empty when it is not on record, so it is chosen rather than assumed
-    const recordedGroup = patientOrToken?.patient_blood_group || patientOrToken?.blood_group;
-    const group = BLOOD_GROUPS.includes(recordedGroup) ? recordedGroup : '';
-
-    // Auto-fill ward location if patient is already admitted
     const activeAdm = admittedList.find(
       (a) =>
         a.patient === patientOrToken.patient ||
@@ -369,67 +351,21 @@ const DoctorDashboard = () => {
     const defaultWard = activeAdm
       ? `${activeAdm.ward_name} (Bed ${activeAdm.bed_number})`
       : queueData?.doctor?.room_number
-      ? `OPD ${queueData.doctor.room_number}`
-      : 'General Ward';
+        ? `OPD ${queueData.doctor.room_number}`
+        : 'General Ward';
 
-    setBloodForm({
-      blood_group: group,
-      units_required: 1,
-      priority: 'urgent',
+    const patientId =
+      patientOrToken.patient ||
+      patientOrToken.patient_id ||
+      (typeof patientOrToken.id === 'number' && !patientOrToken.token_code ? patientOrToken.id : null);
+
+    setBloodTarget({
+      patient_id: patientId,
+      patient_name: patientOrToken.patient_name || patientOrToken.name,
+      blood_group: patientOrToken?.patient_blood_group || patientOrToken?.blood_group || '',
       hospital_ward: defaultWard,
-      purpose: 'surgery',
       notes: patientOrToken?.symptoms ? `Patient symptoms: ${patientOrToken.symptoms}` : '',
     });
-
-    setShowBloodModal(true);
-  };
-
-  const handleConfirmBloodRequest = async (e) => {
-    e.preventDefault();
-    if (!bloodForm.blood_group) {
-      setDialogError('Choose the blood group.');
-      return;
-    }
-    try {
-      setBloodModalLoading(true);
-      setDialogError('');
-
-      const patientId =
-        patientForBlood.patient ||
-        patientForBlood.patient_id ||
-        (typeof patientForBlood.id === 'number' && !patientForBlood.token_code
-          ? patientForBlood.id
-          : null);
-
-      const payload = {
-        patient_id: patientId,
-        patient_name: patientForBlood.patient_name || patientForBlood.name,
-        hospital_ward: bloodForm.hospital_ward,
-        blood_group: bloodForm.blood_group,
-        units_required: parseInt(bloodForm.units_required, 10),
-        priority: bloodForm.priority,
-        purpose: bloodForm.purpose,
-        notes: bloodForm.notes,
-        required_by_date: toDateInput(),
-      };
-
-      const res = await bloodBankService.createRequest(payload);
-
-      // When the group is short, the dialog stays open on the donors who can give it
-      if (res.stock_status?.is_stock_low && res.matching_donors?.length > 0) {
-        setBloodModalResult(res);
-      } else {
-        setShowBloodModal(false);
-      }
-
-      showAlert('success', res.message || 'Blood request sent.');
-      await loadHospitalData();
-    } catch (err) {
-      console.error('Failed to submit blood request:', err);
-      setDialogError(apiErrorMessage(err, 'Could not send the request.'));
-    } finally {
-      setBloodModalLoading(false);
-    }
   };
 
   // ─── 4. UNIFIED PATIENT JOURNEY TIMELINE (LINKED VIA PATIENT ID) ───
@@ -467,13 +403,6 @@ const DoctorDashboard = () => {
     doctor?.avg_consult_minutes ? `About ${doctor.avg_consult_minutes} minutes per patient` : null,
   ].filter(Boolean).join(' · ');
   const freeBeds = bedOverview?.summary?.available_beds;
-  const GENDER_LABEL = { M: 'Male', F: 'Female', O: 'Other', prefer_not_to_say: 'Prefer not to say' };
-
-  // Blood request form. Until the stock has loaded, no count is shown.
-  const stockKnown = Object.keys(liveStock).length > 0;
-  const chosenGroupUnits = liveStock[bloodForm.blood_group] ?? 0;
-  const chosenGroupIsShort = chosenGroupUnits < 3 || chosenGroupUnits < Number(bloodForm.units_required);
-  const bloodShortage = bloodModalResult?.stock_status?.is_stock_low ? bloodModalResult : null;
 
   return (
     <div className="page space-y-6 py-8">
@@ -563,7 +492,7 @@ const DoctorDashboard = () => {
                   </div>
                   <div className="flex gap-1.5">
                     <dt className="text-muted">Gender</dt>
-                    <dd className="text-ink">{GENDER_LABEL[currentPatient.patient_gender] || 'Not recorded'}</dd>
+                    <dd className="text-ink">{GENDER_LABELS[currentPatient.patient_gender] || 'Not recorded'}</dd>
                   </div>
                   <div className="flex gap-1.5">
                     <dt className="text-muted">Mobile</dt>
@@ -1116,191 +1045,17 @@ const DoctorDashboard = () => {
         </Modal>
       )}
 
-      {/* ─── DIALOG: REQUEST BLOOD FOR THE PATIENT IN THE ROOM ─── */}
-      {/* After a request for a group that is short, it lists the donors who can give it. */}
-      {showBloodModal && patientForBlood && (
-        <Modal
-          open
-          onClose={() => setShowBloodModal(false)}
-          title={bloodShortage ? 'Donors to call' : 'Request blood'}
-          subtitle={`For ${patientForBlood.patient_name || patientForBlood.name}${
-            bloodForm.blood_group ? ` · ${bloodForm.blood_group}` : ''
-          }`}
-          size="md"
-          footer={
-            bloodShortage ? (
-              <button type="button" onClick={() => setShowBloodModal(false)} className="btn btn-secondary">
-                Close
-              </button>
-            ) : (
-              <>
-                <button type="button" onClick={() => setShowBloodModal(false)} className="btn btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" form="doctor-blood-form" disabled={bloodModalLoading} className="btn btn-primary">
-                  {bloodModalLoading ? 'Sending…' : 'Send request'}
-                </button>
-              </>
-            )
-          }
-        >
-          {bloodShortage ? (
-            <div className="space-y-4">
-              <p role="alert" className="alert alert-danger">
-                <Siren size={16} strokeWidth={1.5} className="mt-px shrink-0 text-danger" />
-                <span>
-                  Only {bloodShortage.stock_status.units_available}{' '}
-                  {bloodShortage.stock_status.units_available === 1 ? 'unit' : 'units'} of{' '}
-                  {bloodShortage.stock_status.blood_group} in stock, so donors who can give{' '}
-                  {bloodShortage.stock_status.blood_group} are listed below:
-                </span>
-              </p>
-
-              <ul className="space-y-2">
-                {bloodShortage.matching_donors.map((donor) => (
-                  <li
-                    key={donor.id}
-                    className="flex items-center justify-between gap-3 rounded-lg bg-raised px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-ink">{donor.name}</p>
-                      <p className="truncate text-sub text-muted">
-                        {donor.blood_group} · {donor.city || 'City not recorded'} ·{' '}
-                        <span className="font-mono">{donor.phone}</span>
-                      </p>
-                    </div>
-                    <a href={`tel:${donor.phone}`} className="btn btn-secondary btn-sm shrink-0">
-                      <Phone size={16} strokeWidth={1.5} />
-                      Call
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <form id="doctor-blood-form" onSubmit={handleConfirmBloodRequest} className="space-y-4">
-              <div>
-                <label htmlFor="doctor-blood-group" className="label">
-                  Blood group
-                </label>
-                <select
-                  id="doctor-blood-group"
-                  required
-                  value={bloodForm.blood_group}
-                  onChange={(e) => setBloodForm({ ...bloodForm, blood_group: e.target.value })}
-                  className="input font-mono font-medium"
-                >
-                  <option value="">Choose</option>
-                  {BLOOD_GROUPS.map((bg) => (
-                    <option key={bg} value={bg}>
-                      {bg}
-                      {stockKnown ? ` · ${liveStock[bg] ?? 0} in stock` : ''}
-                    </option>
-                  ))}
-                </select>
-                {bloodForm.blood_group && stockKnown && (
-                  <p className={`field-hint ${chosenGroupIsShort ? 'text-danger' : ''}`}>
-                    {chosenGroupUnits} in stock
-                    {chosenGroupUnits < Number(bloodForm.units_required)
-                      ? ', fewer than this request'
-                      : chosenGroupUnits < 3
-                        ? ', below the reserve of 3'
-                        : ''}
-                  </p>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="doctor-blood-units" className="label">
-                    Units
-                  </label>
-                  <input
-                    id="doctor-blood-units"
-                    type="number"
-                    min="1"
-                    max="10"
-                    required
-                    value={bloodForm.units_required}
-                    onChange={(e) => setBloodForm({ ...bloodForm, units_required: e.target.value })}
-                    className="input font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="doctor-blood-urgency" className="label">
-                    Urgency
-                  </label>
-                  <select
-                    id="doctor-blood-urgency"
-                    value={bloodForm.priority}
-                    onChange={(e) => setBloodForm({ ...bloodForm, priority: e.target.value })}
-                    className="input"
-                  >
-                    {URGENCY.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="doctor-blood-place" className="label">
-                    Ward or room
-                  </label>
-                  <input
-                    id="doctor-blood-place"
-                    type="text"
-                    value={bloodForm.hospital_ward}
-                    onChange={(e) => setBloodForm({ ...bloodForm, hospital_ward: e.target.value })}
-                    className="input"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="doctor-blood-purpose" className="label">
-                    Purpose
-                  </label>
-                  <select
-                    id="doctor-blood-purpose"
-                    value={bloodForm.purpose}
-                    onChange={(e) => setBloodForm({ ...bloodForm, purpose: e.target.value })}
-                    className="input"
-                  >
-                    {PURPOSES.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="doctor-blood-notes" className="label">
-                  Notes for the blood bank
-                </label>
-                <textarea
-                  id="doctor-blood-notes"
-                  rows={2}
-                  value={bloodForm.notes}
-                  onChange={(e) => setBloodForm({ ...bloodForm, notes: e.target.value })}
-                  className="input resize-none"
-                />
-              </div>
-
-              {dialogError && (
-                <p role="alert" className="field-error">
-                  {dialogError}
-                </p>
-              )}
-            </form>
-          )}
-        </Modal>
-      )}
+      <BloodRequestModal
+        target={bloodTarget}
+        onClose={() => setBloodTarget(null)}
+        liveStock={liveStock}
+        showShortageDonors
+        idPrefix="doctor"
+        onSuccess={async (res) => {
+          showAlert('success', res.message || 'Blood request sent.');
+          await loadHospitalData();
+        }}
+      />
 
       {/* ─── MODAL 4: UNIFIED PATIENT JOURNEY TIMELINE ─── */}
       <PatientJourneyModal

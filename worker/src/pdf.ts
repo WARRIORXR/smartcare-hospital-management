@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { formatDisplayDate, moneyStr } from './utils';
 
-export function pdfSafe(text: unknown): string {
+function pdfSafe(text: unknown): string {
   return String(text ?? '')
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/\u2192/g, '->')
@@ -64,7 +64,7 @@ function drawTable(
   return y;
 }
 
-export interface InvoicePdfInput {
+interface InvoicePdfInput {
   invoice_number: string;
   status: string;
   created_at: string;

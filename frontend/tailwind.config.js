@@ -62,12 +62,11 @@ export default {
         },
       },
       fontFamily: {
-        // Instrument Sans leads UI text; Noto Sans faces keep Devanagari and Gurmukhi aligned.
+        // Instrument Sans leads UI text; Noto Sans Devanagari keeps Hindi aligned.
         sans: [
           '"Instrument Sans"',
           '"Noto Sans"',
           '"Noto Sans Devanagari"',
-          '"Noto Sans Gurmukhi"',
           'system-ui',
           'sans-serif',
         ],
@@ -76,7 +75,6 @@ export default {
           '"Instrument Sans"',
           '"Noto Sans"',
           '"Noto Sans Devanagari"',
-          '"Noto Sans Gurmukhi"',
           'Georgia',
           'serif',
         ],

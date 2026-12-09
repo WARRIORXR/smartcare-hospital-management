@@ -31,7 +31,7 @@ export type AppEnv = {
   };
 };
 
-export const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 /**
  * The one shape of an error response: { detail, field? }. `field` names the
@@ -114,12 +114,6 @@ export function parsePositiveInt(raw: unknown): number | null {
   if (raw === undefined || raw === null || raw === '') return null;
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 ? n : null;
-}
-
-export function parseNonNegInt(raw: unknown): number | null {
-  if (raw === undefined || raw === null || raw === '') return null;
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
 export function parseNonNegMoney(raw: unknown): number | null {
