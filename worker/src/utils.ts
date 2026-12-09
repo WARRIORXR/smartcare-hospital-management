@@ -126,12 +126,44 @@ export function isAdminUser(user: AuthUser): boolean {
   return user.role === 'admin' || user.is_staff || user.is_superuser;
 }
 
+export function isReceptionOrAdmin(user: AuthUser): boolean {
+  return ['admin', 'reception'].includes(user.role) || user.is_superuser;
+}
+
 export function isClinicalStaffUser(user: AuthUser): boolean {
-  return ['admin', 'doctor', 'reception'].includes(user.role) || user.is_staff || user.is_superuser;
+  return ['admin', 'doctor', 'reception'].includes(user.role) || user.is_superuser;
 }
 
 export function isAnyStaffUser(user: AuthUser): boolean {
-  return ['admin', 'doctor', 'reception', 'bloodbank_staff'].includes(user.role) || user.is_staff || user.is_superuser;
+  return ['admin', 'doctor', 'reception', 'bloodbank_staff'].includes(user.role) || user.is_superuser;
+}
+
+export const DOCTOR_ALLOCATED_PATIENTS_SQL = `(
+  SELECT patient_id FROM opd_tokens WHERE doctor_id = ?
+  UNION
+  SELECT patient_id FROM admissions WHERE attending_doctor_id = ?
+  UNION
+  SELECT patient_id FROM medical_records WHERE doctor_id = ?
+)`;
+
+export async function isPatientAllocatedToDoctor(
+  db: D1Database,
+  doctorProfileId: number | null | undefined,
+  patientId: number | null | undefined
+): Promise<boolean> {
+  if (!doctorProfileId || !patientId) return false;
+  const row = await db
+    .prepare(
+      `SELECT 1 FROM opd_tokens WHERE doctor_id = ? AND patient_id = ?
+       UNION ALL
+       SELECT 1 FROM admissions WHERE attending_doctor_id = ? AND patient_id = ?
+       UNION ALL
+       SELECT 1 FROM medical_records WHERE doctor_id = ? AND patient_id = ?
+       LIMIT 1`
+    )
+    .bind(doctorProfileId, patientId, doctorProfileId, patientId, doctorProfileId, patientId)
+    .first();
+  return Boolean(row);
 }
 
 export function getClientIp(c: Context<AppEnv>): string {

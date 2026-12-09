@@ -8,7 +8,7 @@ import {
   fail,
   fullName,
   isAdminUser,
-  isClinicalStaffUser,
+  isReceptionOrAdmin,
   nowIso,
   parseIntId,
   parseNonNegMoney,
@@ -29,7 +29,7 @@ const WARD_DAILY_RATES: Record<string, number> = {
 };
 
 function checkInvoiceAccess(user: AuthUser, patientId: number): boolean {
-  if (isClinicalStaffUser(user)) return true;
+  if (isReceptionOrAdmin(user)) return true;
   if (user.role === 'patient' && user.patient_profile_id) {
     return patientId === user.patient_profile_id;
   }
@@ -44,7 +44,7 @@ billingRoutes.get('/invoices', requireAuth, async (c) => {
     if (!user.patient_profile_id) return c.json([]);
     return c.json(await fetchInvoicesDetailed(c.env.DB, 'WHERE inv.patient_id = ?', [user.patient_profile_id]));
   }
-  if (!isClinicalStaffUser(user)) return c.json([]);
+  if (!isReceptionOrAdmin(user)) return c.json([]);
 
   const clauses: string[] = [];
   const binds: unknown[] = [];
@@ -64,8 +64,8 @@ billingRoutes.get('/invoices', requireAuth, async (c) => {
 
 billingRoutes.post('/invoices/generate', requireAuth, async (c) => {
   const user = c.get('user')!;
-  if (!isClinicalStaffUser(user)) {
-    return c.json({ detail: 'Only reception, doctors, or administrators can generate hospital invoices.' }, 403);
+  if (!isReceptionOrAdmin(user)) {
+    return c.json({ detail: 'Only reception or administrators can generate hospital invoices.' }, 403);
   }
 
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));

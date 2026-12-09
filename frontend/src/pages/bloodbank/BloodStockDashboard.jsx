@@ -46,13 +46,9 @@ const BloodStockDashboard = () => {
   const { showToast } = useToast();
 
   const isAuthorizedBloodStaff = Boolean(
-    isAuthenticated && user && ['admin', 'doctor', 'bloodbank_staff'].includes(user.role)
+    isAuthenticated && user && ['admin', 'bloodbank_staff'].includes(user.role)
   );
-  const canManage =
-    user?.role === 'bloodbank_staff' ||
-    user?.role === 'admin' ||
-    user?.is_staff ||
-    user?.is_superuser;
+  const canManage = user?.role === 'bloodbank_staff' || user?.role === 'admin' || user?.is_superuser;
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

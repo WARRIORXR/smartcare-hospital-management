@@ -39,7 +39,7 @@ const GenerateInvoicePage = () => {
   const submittingRef = useRef(false);
 
   const isBillingStaff = Boolean(
-    isAuthenticated && user && (['reception', 'doctor', 'admin'].includes(user.role) || user.is_staff)
+    isAuthenticated && user && ['reception', 'admin'].includes(user.role)
   );
 
   const urlPatientId = searchParams.get('patient') || '';

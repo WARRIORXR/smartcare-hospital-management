@@ -25,7 +25,7 @@ const DonorRegistrationPage = () => {
   const { showToast } = useToast();
 
   const isAuthorizedBloodStaff = Boolean(
-    isAuthenticated && user && ['admin', 'doctor', 'bloodbank_staff'].includes(user.role)
+    isAuthenticated && user && ['admin', 'bloodbank_staff'].includes(user.role)
   );
 
   const [donors, setDonors] = useState([]);

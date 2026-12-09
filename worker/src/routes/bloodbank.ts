@@ -11,10 +11,12 @@ import {
 import {
   AppEnv,
   AuthUser,
+  DOCTOR_ALLOCATED_PATIENTS_SQL,
   addDaysDateStr,
   fullName,
   isAdminUser,
   isAnyStaffUser,
+  isPatientAllocatedToDoctor,
   isValidYmd,
   nowIso,
   parseIntId,
@@ -29,7 +31,7 @@ function canManageBloodBank(user: AuthUser): boolean {
 }
 
 function canViewDonors(user: AuthUser): boolean {
-  return ['bloodbank_staff', 'admin', 'doctor'].includes(user.role) || isAdminUser(user);
+  return ['bloodbank_staff', 'admin', 'reception'].includes(user.role) || isAdminUser(user);
 }
 
 export const bloodBankRoutes = new Hono<AppEnv>({ strict: false });
@@ -326,6 +328,15 @@ bloodBankRoutes.get('/requests', requireAuth, async (c) => {
     if (!user.patient_profile_id) return c.json([]);
     clauses.push('br.patient_id = ?');
     binds.push(user.patient_profile_id);
+  } else if (user.role === 'doctor' && !isAdminUser(user)) {
+    const docId = user.doctor_profile_id;
+    if (docId) {
+      clauses.push(`(br.requested_by_id = ? OR br.patient_id IN ${DOCTOR_ALLOCATED_PATIENTS_SQL})`);
+      binds.push(user.id, docId, docId, docId);
+    } else {
+      clauses.push('br.requested_by_id = ?');
+      binds.push(user.id);
+    }
   }
   const priority = c.req.query('priority');
   const statusParam = c.req.query('status');
@@ -370,6 +381,12 @@ bloodBankRoutes.post('/requests', requireAuth, async (c) => {
     patientId = user.patient_profile_id;
     if (!patientName) patientName = fullName(user.first_name, user.last_name, user.username);
   } else if (patientId) {
+    if (user.role === 'doctor' && !isAdminUser(user)) {
+      const allocated = await isPatientAllocatedToDoctor(c.env.DB, user.doctor_profile_id, patientId);
+      if (!allocated) {
+        return c.json({ detail: 'Access denied. You can only request blood for patients allocated to you.' }, 403);
+      }
+    }
     const pat = await c.env.DB
       .prepare('SELECT p.id, u.first_name, u.last_name, u.username FROM patients p JOIN users u ON u.id = p.user_id WHERE p.id = ?')
       .bind(patientId)

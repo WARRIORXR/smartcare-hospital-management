@@ -36,7 +36,7 @@ const PublicDisplayScreen = () => {
   const [soundEnabled, setSoundEnabled] = useState(false);
   const lastAnnouncedTokenRef = useRef(null);
 
-  const isDisplayAuthorized = Boolean(isAuthenticated && user && ['admin', 'doctor', 'reception'].includes(user.role));
+  const isDisplayAuthorized = Boolean(isAuthenticated && user && ['admin', 'reception'].includes(user.role));
 
   // Clock, every second
   useEffect(() => {

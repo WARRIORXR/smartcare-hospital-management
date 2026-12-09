@@ -39,7 +39,7 @@ const CreateRecordPage = () => {
   const submittingRef = useRef(false);
 
   const isClinician = Boolean(
-    isAuthenticated && user && (['doctor', 'admin'].includes(user.role) || user.is_staff)
+    isAuthenticated && user && ['doctor', 'admin'].includes(user.role)
   );
   const urlPatientId = searchParams.get('patient') || '';
 

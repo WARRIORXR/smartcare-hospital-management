@@ -16,6 +16,7 @@ import PageLoader from '../../components/common/PageLoader';
 import Avatar from '../../components/common/Avatar';
 import CareTimeline from '../../components/common/CareTimeline';
 import { useToast } from '../../context/ToastContext';
+import { apiErrorMessage } from '../../services/api';
 
 const GENDERS = { M: 'Male', F: 'Female', O: 'Other', prefer_not_to_say: 'Prefer not to say' };
 
@@ -85,8 +86,8 @@ const PatientJourneyPage = () => {
       setError('');
       const data = await hospitalService.getPatientJourney(pid);
       setJourney(data);
-    } catch {
-      setError('Could not load the care journey. Try again.');
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not load the care journey. Try again.'));
       setJourney(null);
     } finally {
       setLoading(false);

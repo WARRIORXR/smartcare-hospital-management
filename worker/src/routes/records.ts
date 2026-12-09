@@ -1,7 +1,17 @@
 import { Hono, type Context } from 'hono';
 import { requireAuth } from '../auth';
 import { fetchMedicalRecordsDetailed } from '../serializers';
-import { AppEnv, fail, AuthUser, isAdminUser, nowIso, parseIntId, recordAuditLog } from '../utils';
+import {
+  AppEnv,
+  fail,
+  AuthUser,
+  DOCTOR_ALLOCATED_PATIENTS_SQL,
+  isAdminUser,
+  isPatientAllocatedToDoctor,
+  nowIso,
+  parseIntId,
+  recordAuditLog,
+} from '../utils';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_EXTS = ['.pdf', '.png', '.jpg', '.jpeg', '.txt'];
@@ -27,8 +37,11 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-function checkRecordAccess(user: AuthUser, patientId: number, write = false): boolean {
-  if (user.role === 'doctor' || isAdminUser(user)) return true;
+async function checkRecordAccess(db: D1Database, user: AuthUser, patientId: number, write = false): Promise<boolean> {
+  if (isAdminUser(user)) return true;
+  if (user.role === 'doctor') {
+    return isPatientAllocatedToDoctor(db, user.doctor_profile_id, patientId);
+  }
   if (!write && user.role === 'patient' && user.patient_profile_id) {
     return patientId === user.patient_profile_id;
   }
@@ -98,7 +111,16 @@ recordsRoutes.get('/', requireAuth, async (c) => {
     if (!user.patient_profile_id) return c.json([]);
     clauses.push('mr.patient_id = ?');
     binds.push(user.patient_profile_id);
-  } else if (user.role !== 'doctor' && !isAdminUser(user)) {
+  } else if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id) return c.json([]);
+    clauses.push(`mr.patient_id IN ${DOCTOR_ALLOCATED_PATIENTS_SQL}`);
+    binds.push(user.doctor_profile_id, user.doctor_profile_id, user.doctor_profile_id);
+    const patFilter = parseIntId(c.req.query('patient'));
+    if (patFilter) {
+      clauses.push('mr.patient_id = ?');
+      binds.push(patFilter);
+    }
+  } else if (!isAdminUser(user)) {
     return c.json({ detail: 'Not authorized to access clinical records.' }, 403);
   } else {
     const patFilter = parseIntId(c.req.query('patient'));
@@ -132,6 +154,12 @@ recordsRoutes.post('/', requireAuth, async (c) => {
   const title = String(fields.title || '').trim();
   const recordType = String(fields.record_type || 'visit_note').trim();
   if (!patientId) return fail(c, 400, 'Patient ID is required.', 'patient');
+  if (user.role === 'doctor' && !isAdminUser(user)) {
+    const allocated = await isPatientAllocatedToDoctor(c.env.DB, user.doctor_profile_id, patientId);
+    if (!allocated) {
+      return c.json({ detail: 'Access denied. You can only create medical records for patients allocated to you.' }, 403);
+    }
+  }
   if (!title) return fail(c, 400, 'Title is required.', 'title');
 
   const rxParsed = parsePrescriptionItems(fields.prescription_items);
@@ -187,7 +215,7 @@ recordsRoutes.get('/:pk/download', requireAuth, async (c) => {
   const rec = id ? await c.env.DB.prepare('SELECT id, patient_id FROM medical_records WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!rec) return c.json({ detail: 'Not found.' }, 404);
 
-  if (!checkRecordAccess(user, Number(rec.patient_id), false)) {
+  if (!(await checkRecordAccess(c.env.DB, user, Number(rec.patient_id), false))) {
     return c.json({ detail: "Access denied. You cannot download another patient's lab report." }, 403);
   }
 
@@ -219,7 +247,7 @@ recordsRoutes.get('/:pk', requireAuth, async (c) => {
   const [rec] = await fetchMedicalRecordsDetailed(c.env.DB, 'WHERE mr.id = ?', [id]);
   if (!rec) return c.json({ detail: 'Not found.' }, 404);
 
-  if (!checkRecordAccess(user, rec.patient, false)) {
+  if (!(await checkRecordAccess(c.env.DB, user, rec.patient, false))) {
     await recordAuditLog(c, {
       action: 'VIEW',
       resource_type: 'MedicalRecordDenied',
@@ -244,7 +272,7 @@ const updateRecordHandler = async (c: Context<AppEnv>) => {
   const id = parseIntId(c.req.param('pk'));
   const existing = id ? await c.env.DB.prepare('SELECT * FROM medical_records WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
-  if (!checkRecordAccess(user, Number(existing.patient_id), true)) {
+  if (!(await checkRecordAccess(c.env.DB, user, Number(existing.patient_id), true))) {
     return c.json({ detail: 'You do not have permission to modify this medical record.' }, 403);
   }
 
@@ -304,7 +332,7 @@ recordsRoutes.delete('/:pk', requireAuth, async (c) => {
   const id = parseIntId(c.req.param('pk'));
   const existing = id ? await c.env.DB.prepare('SELECT id, patient_id, record_type, title FROM medical_records WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
-  if (!checkRecordAccess(user, Number(existing.patient_id), true)) {
+  if (!(await checkRecordAccess(c.env.DB, user, Number(existing.patient_id), true))) {
     return c.json({ detail: 'You do not have permission to delete this medical record.' }, 403);
   }
 

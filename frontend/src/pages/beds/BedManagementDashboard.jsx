@@ -75,10 +75,10 @@ const BedManagementDashboard = () => {
   const location = useLocation();
 
   const isAuthorizedBedStaff = Boolean(
-    isAuthenticated && user && ['admin', 'doctor', 'reception'].includes(user.role)
+    isAuthenticated && user && ['admin', 'reception'].includes(user.role)
   );
-  const isAdmin = user?.role === 'admin' || user?.is_staff;
-  const canAdmit = isAdmin || user?.role === 'doctor' || user?.role === 'reception';
+  const isAdmin = user?.role === 'admin';
+  const canAdmit = isAdmin || user?.role === 'reception';
 
   // Data states
   const [loading, setLoading] = useState(true);

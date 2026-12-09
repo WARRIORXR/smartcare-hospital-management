@@ -208,8 +208,8 @@ opdRoutes.get('/doctors/:doctor_id/slots', requireAuth, async (c) => {
 
 opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
   const user = c.get('user')!;
-  if (!['patient', 'reception', 'admin', 'doctor'].includes(user.role) && !isAdminUser(user)) {
-    return c.json({ detail: 'Not authorized to generate OPD tokens.' }, 403);
+  if (!['patient', 'reception', 'admin'].includes(user.role) && !isAdminUser(user)) {
+    return c.json({ detail: 'Patients or reception desk must book OPD tokens.' }, 403);
   }
 
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
@@ -382,14 +382,20 @@ opdRoutes.get('/tokens', requireAuth, async (c) => {
   const clauses = ['t.appointment_date = ?'];
   const binds: unknown[] = [targetDate];
   const st = c.req.query('status');
-  const docId = parseIntId(c.req.query('doctor'));
   if (st) {
     clauses.push('t.status = ?');
     binds.push(st);
   }
-  if (docId) {
+  if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id) return c.json([]);
     clauses.push('t.doctor_id = ?');
-    binds.push(docId);
+    binds.push(user.doctor_profile_id);
+  } else {
+    const docId = parseIntId(c.req.query('doctor'));
+    if (docId) {
+      clauses.push('t.doctor_id = ?');
+      binds.push(docId);
+    }
   }
   return c.json(await fetchTokensDetailed(c.env.DB, `WHERE ${clauses.join(' AND ')}`, binds, 't.token_number ASC'));
 });
@@ -404,6 +410,10 @@ opdRoutes.get('/tokens/:pk', requireAuth, async (c) => {
   if (user.role === 'patient' && !isAdminUser(user)) {
     if (!user.patient_profile_id || tok.patient !== user.patient_profile_id) {
       return c.json({ detail: "You do not have permission to view another patient's token." }, 403);
+    }
+  } else if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id || tok.doctor !== user.doctor_profile_id) {
+      return c.json({ detail: "You do not have permission to view another doctor's token." }, 403);
     }
   } else if (!isClinicalStaffUser(user)) {
     return c.json({ detail: 'Not authorized to access OPD token details.' }, 403);
@@ -420,6 +430,10 @@ opdRoutes.post('/tokens/:pk/cancel', requireAuth, async (c) => {
   if (user.role === 'patient') {
     if (!user.patient_profile_id || Number(tok.patient_id) !== user.patient_profile_id) {
       return c.json({ detail: 'You do not have permission to cancel this token.' }, 403);
+    }
+  } else if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id || Number(tok.doctor_id) !== user.doctor_profile_id) {
+      return c.json({ detail: "You do not have permission to cancel another doctor's token." }, 403);
     }
   } else if (!isClinicalStaffUser(user)) {
     return c.json({ detail: 'Not authorized to cancel tokens.' }, 403);

@@ -114,8 +114,8 @@ function App() {
                 <Route path="/reception/dashboard" element={<ReceptionDashboard />} />
               </Route>
 
-              {/* Module 1: Clinic Queue TV Display (Authorized Staff Only) */}
-              <Route element={<ProtectedRoute allowedRoles={['admin', 'doctor', 'reception']} hideNavbar={true} />}>
+              {/* Module 1: Clinic Queue TV Display (Reception & Admin Lobby Control) */}
+              <Route element={<ProtectedRoute allowedRoles={['admin', 'reception']} hideNavbar={true} />}>
                 <Route path="/display/:doctorId" element={<PublicDisplayScreen />} />
                 <Route path="/display" element={<PublicDisplayScreen />} />
               </Route>
@@ -129,21 +129,21 @@ function App() {
                 <Route path="/admin/bloodbank" element={<BloodStockDashboard />} />
               </Route>
 
-              {/* Module 2: Inpatient Bed & Ward Management (Admin, Doctor & Reception) */}
-              <Route element={<ProtectedRoute allowedRoles={['admin', 'doctor', 'reception']} />}>
+              {/* Module 2: Hospital-Wide Bed & Ward Management (Admin & Reception) */}
+              <Route element={<ProtectedRoute allowedRoles={['admin', 'reception']} />}>
                 <Route path="/beds" element={<BedManagementDashboard />} />
                 <Route path="/beds/inpatients" element={<BedManagementDashboard />} />
               </Route>
 
-              {/* Module 3: Blood Bank Inventory Management & Donors (Admin, Doctor, Blood Bank Staff) */}
-              <Route element={<ProtectedRoute allowedRoles={['admin', 'doctor', 'bloodbank_staff']} />}>
+              {/* Module 3: Blood Bank Inventory Management & Donors (Admin & Blood Bank Staff) */}
+              <Route element={<ProtectedRoute allowedRoles={['admin', 'bloodbank_staff']} />}>
                 <Route path="/bloodbank" element={<BloodStockDashboard />} />
                 <Route path="/bloodbank/stock" element={<BloodStockDashboard />} />
                 <Route path="/bloodbank/donors" element={<DonorRegistrationPage />} />
               </Route>
 
-              {/* Module 3: Emergency Blood Requisitions (Authorized Patients & Staff) */}
-              <Route element={<ProtectedRoute allowedRoles={['admin', 'doctor', 'patient', 'bloodbank_staff', 'reception']} />}>
+              {/* Module 3: Blood Requisitions (Patients, Reception, Blood Bank & Admin; doctors request via OPD queue) */}
+              <Route element={<ProtectedRoute allowedRoles={['admin', 'patient', 'bloodbank_staff', 'reception']} />}>
                 <Route path="/bloodbank/requests" element={<BloodRequestPage />} />
               </Route>
 
@@ -155,11 +155,11 @@ function App() {
                 <Route path="/records/new" element={<CreateRecordPage />} />
               </Route>
 
-              {/* Module 5: Billing, Invoices & PDF Receipts */}
-              <Route element={<ProtectedRoute allowedRoles={['patient', 'reception', 'doctor', 'admin']} />}>
+              {/* Module 5: Billing, Invoices & PDF Receipts (Reception & Admin; Patient owns view/pay) */}
+              <Route element={<ProtectedRoute allowedRoles={['patient', 'reception', 'admin']} />}>
                 <Route path="/billing" element={<BillingPage />} />
               </Route>
-              <Route element={<ProtectedRoute allowedRoles={['reception', 'doctor', 'admin']} />}>
+              <Route element={<ProtectedRoute allowedRoles={['reception', 'admin']} />}>
                 <Route path="/billing/new" element={<GenerateInvoicePage />} />
               </Route>
 

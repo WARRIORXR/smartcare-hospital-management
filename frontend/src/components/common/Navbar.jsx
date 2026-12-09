@@ -38,10 +38,7 @@ const NAV = {
     { path: '/doctor/dashboard', label: 'OPD queue', icon: LayoutDashboard },
     { path: '/records/new', label: 'Write a record', icon: ClipboardPen },
     { path: '/records', label: 'Records', icon: FileText },
-    { path: '/beds/inpatients', label: 'Inpatients', icon: BedDouble },
-    { path: '/bloodbank/requests', label: 'Blood requests', icon: Droplets },
-    { path: '/billing', label: 'Billing', icon: Receipt },
-    { path: '/display', label: 'TV display', icon: MonitorPlay },
+    { path: '/patient/journey', label: 'Care journey', icon: Route },
   ],
   reception: [
     { path: '/reception/dashboard', label: 'Reception', icon: LayoutDashboard },

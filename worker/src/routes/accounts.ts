@@ -24,12 +24,14 @@ import {
 import {
   AppEnv,
   AuthUser,
+  DOCTOR_ALLOCATED_PATIENTS_SQL,
   addDaysDateStr,
   formatShortWeekday,
   fullName,
   getClientIp,
   isAdminUser,
   isAnyStaffUser,
+  isPatientAllocatedToDoctor,
   loadAuthUserById,
   nowIso,
   parseIntId,
@@ -835,6 +837,37 @@ accountsRoutes.get('/patients', requireAuth, async (c) => {
     ).results;
   } else if (!isAnyStaffUser(user)) {
     return c.json([]);
+  } else if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id) return c.json([]);
+    const docId = user.doctor_profile_id;
+    const search = c.req.query('search');
+    if (search) {
+      const q = `%${search}%`;
+      rows = (
+        await c.env.DB
+          .prepare(
+            `SELECT p.*, u.username, u.email, u.first_name, u.last_name, u.role, u.phone, u.is_active, u.date_joined
+             FROM patients p JOIN users u ON u.id = p.user_id
+             WHERE p.id IN ${DOCTOR_ALLOCATED_PATIENTS_SQL}
+               AND (u.first_name LIKE ? OR u.last_name LIKE ? OR u.username LIKE ? OR p.patient_id LIKE ? OR u.phone LIKE ?)
+             ORDER BY p.created_at DESC`
+          )
+          .bind(docId, docId, docId, q, q, q, q, q)
+          .all<Record<string, unknown>>()
+      ).results;
+    } else {
+      rows = (
+        await c.env.DB
+          .prepare(
+            `SELECT p.*, u.username, u.email, u.first_name, u.last_name, u.role, u.phone, u.is_active, u.date_joined
+             FROM patients p JOIN users u ON u.id = p.user_id
+             WHERE p.id IN ${DOCTOR_ALLOCATED_PATIENTS_SQL}
+             ORDER BY p.created_at DESC`
+          )
+          .bind(docId, docId, docId)
+          .all<Record<string, unknown>>()
+      ).results;
+    }
   } else {
     const search = c.req.query('search');
     if (search) {
@@ -923,6 +956,19 @@ accountsRoutes.get('/patients/:pk/journey', requireAuth, async (c) => {
       targetPatId = pat ? Number(pat.id) : null;
     }
     if (!targetPatId) return c.json({ detail: 'Patient profile not found.' }, 404);
+    if (user.role === 'doctor' && !isAdminUser(user)) {
+      const allocated = await isPatientAllocatedToDoctor(c.env.DB, user.doctor_profile_id, targetPatId);
+      if (!allocated) {
+        await recordAuditLog(c, {
+          action: 'VIEW',
+          resource_type: 'PatientJourneyDenied',
+          resource_id: pk,
+          patient_id: targetPatId,
+          details: 'Blocked doctor access to unallocated patient journey.',
+        });
+        return c.json({ detail: 'Access denied. You can only view care journeys for patients allocated to you.' }, 403);
+      }
+    }
   }
 
   const patRow = await c.env.DB

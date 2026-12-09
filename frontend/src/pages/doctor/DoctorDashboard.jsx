@@ -556,13 +556,6 @@ const DoctorDashboard = () => {
                   >
                     Write record
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/billing/new?patient=${currentPatient.patient}&token=${currentPatient.id}`)}
-                    className="cursor-pointer text-cobalt hover:underline"
-                  >
-                    Invoice
-                  </button>
                 </div>
               </div>
             </div>
@@ -811,13 +804,6 @@ const DoctorDashboard = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => navigate(`/billing?patient=${admission.patient}&new=1`)}
-                          className="btn btn-secondary btn-sm"
-                        >
-                          Bill
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => handleOpenDischargeModal(admission)}
                           className="btn btn-secondary btn-sm"
                         >
@@ -865,13 +851,6 @@ const DoctorDashboard = () => {
                       className="btn btn-secondary btn-sm"
                     >
                       Rx / Lab
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/billing?patient=${token.patient}&token=${token.id}&new=1`)}
-                      className="btn btn-secondary btn-sm"
-                    >
-                      Bill
                     </button>
                     <button
                       type="button"

@@ -203,17 +203,17 @@ Sign in as `reception.desk` (`Reception@Demo26`) and visit `/admin/dashboard` or
 | Page & routes | Patient | Doctor | Reception | Blood bank | Admin |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | Portal, tokens, slots, doctors, passes (`/patient/*`) | ✓ | | | | |
-| Care journey (`/patient/journey`, `/patient/journey/:patientId`) | Own | ✓ | ✓ | ✓ | ✓ |
-| Doctor's queue (`/doctor/dashboard`) | | ✓ | | | |
+| Care journey (`/patient/journey`, `/patient/journey/:patientId`) | Own | Allocated | ✓ | ✓ | ✓ |
+| Doctor's queue & allocated inpatients (`/doctor/dashboard`) | | ✓ | | | |
 | Reception desk (`/reception/dashboard`) | | | ✓ | | ✓ |
-| Medical records (`/records`) | Own | ✓ | | | ✓ |
-| Write a record (`/records/new`) | | ✓ | | | ✓ |
-| Invoices (`/billing`) | Own | ✓ | ✓ | | ✓ |
-| New invoice (`/billing/new`) | | ✓ | ✓ | | ✓ |
-| Ward beds & inpatients (`/beds`, `/beds/inpatients`) | | ✓ | ✓ | | ✓ |
-| Blood stock & donors (`/bloodbank`, `/bloodbank/stock`, `/bloodbank/donors`) | | ✓ | | ✓ | ✓ |
-| Blood requests (`/bloodbank/requests`) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Lounge display (`/display`, `/display/:doctorId`) | | ✓ | ✓ | | ✓ |
+| Medical records (`/records`) | Own | Allocated | | | ✓ |
+| Write a record (`/records/new`) | | Allocated | | | ✓ |
+| Invoices (`/billing`) | Own | | ✓ | | ✓ |
+| New invoice (`/billing/new`) | | | ✓ | | ✓ |
+| Ward beds & inpatients (`/beds`, `/beds/inpatients`) | | | ✓ | | ✓ |
+| Blood stock & donors (`/bloodbank`, `/bloodbank/stock`, `/bloodbank/donors`) | | | | ✓ | ✓ |
+| Blood requests (`/bloodbank/requests`) | ✓ | Via OPD queue | ✓ | ✓ | ✓ |
+| Lounge display (`/display`, `/display/:doctorId`) | | | ✓ | | ✓ |
 | Administration (`/admin/dashboard`, `/admin/analytics`, `/admin/manage`, `/admin/beds`, `/admin/bloodbank`) | | | | | ✓ |
 
 ---

@@ -33,12 +33,10 @@ const BloodRequestPage = () => {
 
   const isAuthUser = Boolean(isAuthenticated && user);
   const isMedicalStaff =
-    user?.role === 'doctor' ||
     user?.role === 'bloodbank_staff' ||
-    user?.role === 'admin' ||
-    user?.is_staff;
+    user?.role === 'admin';
   const canLoadInpatients = Boolean(
-    user && (user.role === 'patient' || ['admin', 'doctor', 'reception'].includes(user.role) || user.is_staff)
+    user && (user.role === 'patient' || ['admin', 'reception'].includes(user.role))
   );
 
   // Requests Data

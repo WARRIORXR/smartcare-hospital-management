@@ -30,9 +30,9 @@ const BillingPage = () => {
   const [searchParams] = useSearchParams();
 
   const isAuthorizedBilling = Boolean(
-    isAuthenticated && user && ['patient', 'reception', 'doctor', 'admin'].includes(user.role)
+    isAuthenticated && user && ['patient', 'reception', 'admin'].includes(user.role)
   );
-  const isStaff = ['reception', 'doctor', 'admin'].includes(user?.role) || user?.is_staff;
+  const isStaff = ['reception', 'admin'].includes(user?.role);
 
   const urlPatientId = searchParams.get('patient') || '';
   const urlTokenId = searchParams.get('token') || '';

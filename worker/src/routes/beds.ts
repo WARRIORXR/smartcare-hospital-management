@@ -1,7 +1,18 @@
 import { Hono, type Context } from 'hono';
 import { requireAuth } from '../auth';
 import { fetchAdmissionsDetailed, fetchBedsDetailed, fetchWardsWithBeds } from '../serializers';
-import { AppEnv, fail, fullName, isAdminUser, isClinicalStaffUser, nowIso, parseIntId, recordAuditLog } from '../utils';
+import {
+  AppEnv,
+  fail,
+  fullName,
+  isAdminUser,
+  isClinicalStaffUser,
+  isPatientAllocatedToDoctor,
+  isReceptionOrAdmin,
+  nowIso,
+  parseIntId,
+  recordAuditLog,
+} from '../utils';
 
 export const bedsRoutes = new Hono<AppEnv>({ strict: false });
 
@@ -44,14 +55,14 @@ bedsRoutes.get('/overview', requireAuth, async (c) => {
       occupancy_rate: totalBeds > 0 ? Math.round((occupiedBeds / totalBeds) * 1000) / 10 : 0.0,
     },
     ward_types: wardTypesSummary,
-    wards,
+    wards: user.role === 'doctor' && !isAdminUser(user) ? [] : wards,
     timestamp: nowIso(),
   });
 });
 
 bedsRoutes.get('/wards', requireAuth, async (c) => {
   const user = c.get('user')!;
-  if (!isClinicalStaffUser(user)) return c.json({ detail: 'Not authorized.' }, 403);
+  if (!isReceptionOrAdmin(user)) return c.json({ detail: 'Reception or admin access required.' }, 403);
   const wardType = c.req.query('ward_type') || undefined;
   return c.json(await fetchWardsWithBeds(c.env.DB, true, { wardType }));
 });
@@ -83,7 +94,7 @@ bedsRoutes.post('/wards', requireAuth, async (c) => {
 });
 
 bedsRoutes.get('/wards/:pk', requireAuth, async (c) => {
-  if (!isClinicalStaffUser(c.get('user')!)) return c.json({ detail: 'Not authorized.' }, 403);
+  if (!isReceptionOrAdmin(c.get('user')!)) return c.json({ detail: 'Reception or admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   const [ward] = id ? await fetchWardsWithBeds(c.env.DB, true, { id }) : [];
   if (!ward) return c.json({ detail: 'Not found.' }, 404);
@@ -136,14 +147,20 @@ bedsRoutes.get('/admissions/active', requireAuth, async (c) => {
 
   const clauses = ["a.status = 'admitted'"];
   const binds: unknown[] = [];
-  if (c.req.query('my_patients') && user.doctor_profile_id) {
+  if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id) return c.json([]);
     clauses.push('a.attending_doctor_id = ?');
     binds.push(user.doctor_profile_id);
-  }
-  const docId = parseIntId(c.req.query('doctor'));
-  if (docId) {
-    clauses.push('a.attending_doctor_id = ?');
-    binds.push(docId);
+  } else {
+    if (c.req.query('my_patients') && user.doctor_profile_id) {
+      clauses.push('a.attending_doctor_id = ?');
+      binds.push(user.doctor_profile_id);
+    }
+    const docId = parseIntId(c.req.query('doctor'));
+    if (docId) {
+      clauses.push('a.attending_doctor_id = ?');
+      binds.push(docId);
+    }
   }
   const wt = c.req.query('ward_type');
   if (wt) {
@@ -187,6 +204,14 @@ bedsRoutes.post('/admissions/auto-admit', requireAuth, async (c) => {
     .bind(patientId)
     .first<Record<string, unknown>>();
   if (!pat) return fail(c, 404, 'Patient not found.');
+
+  if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!(await isPatientAllocatedToDoctor(c.env.DB, user.doctor_profile_id, patientId))) {
+      return c.json({ detail: 'Access denied. You can only admit patients allocated to you.' }, 403);
+    }
+    docId = user.doctor_profile_id;
+  }
+
   const patName = fullName(pat.first_name as string, pat.last_name as string, pat.username as string);
 
   const existingAdm = await c.env.DB
@@ -277,7 +302,8 @@ bedsRoutes.post('/admissions/auto-admit', requireAuth, async (c) => {
 });
 
 bedsRoutes.post('/admissions/:pk/discharge', requireAuth, async (c) => {
-  if (!isClinicalStaffUser(c.get('user')!)) return c.json({ detail: 'Not authorized.' }, 403);
+  const user = c.get('user')!;
+  if (!isClinicalStaffUser(user)) return c.json({ detail: 'Not authorized.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   const adm = id
     ? await c.env.DB
@@ -291,6 +317,13 @@ bedsRoutes.post('/admissions/:pk/discharge', requireAuth, async (c) => {
         .first<Record<string, unknown>>()
     : null;
   if (!adm) return c.json({ detail: 'Not found.' }, 404);
+  if (user.role === 'doctor' && !isAdminUser(user)) {
+    const ownAdm = Number(adm.attending_doctor_id) === user.doctor_profile_id;
+    const allocated = ownAdm || (await isPatientAllocatedToDoctor(c.env.DB, user.doctor_profile_id, Number(adm.patient_id)));
+    if (!allocated) {
+      return c.json({ detail: 'Access denied. You can only discharge patients allocated to you.' }, 403);
+    }
+  }
   if (adm.status === 'discharged') return fail(c, 400, 'Patient has already been discharged.');
 
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
@@ -328,12 +361,16 @@ bedsRoutes.get('/admissions', requireAuth, async (c) => {
     if (!user.patient_profile_id) return c.json([]);
     return c.json(await fetchAdmissionsDetailed(c.env.DB, 'WHERE a.patient_id = ?', [user.patient_profile_id]));
   }
-  if (!isClinicalStaffUser(user)) return c.json({ detail: 'Not authorized.' }, 403);
+  if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id) return c.json([]);
+    return c.json(await fetchAdmissionsDetailed(c.env.DB, 'WHERE a.attending_doctor_id = ?', [user.doctor_profile_id]));
+  }
+  if (!isReceptionOrAdmin(user)) return c.json({ detail: 'Not authorized.' }, 403);
   return c.json(await fetchAdmissionsDetailed(c.env.DB, '', []));
 });
 
 bedsRoutes.post('/admissions', requireAuth, async (c) => {
-  if (!isClinicalStaffUser(c.get('user')!)) return c.json({ detail: 'Not authorized.' }, 403);
+  if (!isReceptionOrAdmin(c.get('user')!)) return c.json({ detail: 'Reception or admin access required.' }, 403);
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const patientId = parseIntId(body.patient as string);
   const bedId = parseIntId(body.bed as string);
@@ -353,7 +390,7 @@ bedsRoutes.post('/admissions', requireAuth, async (c) => {
 });
 
 bedsRoutes.patch('/:pk/status', requireAuth, async (c) => {
-  if (!isClinicalStaffUser(c.get('user')!)) return c.json({ detail: 'Not authorized.' }, 403);
+  if (!isReceptionOrAdmin(c.get('user')!)) return c.json({ detail: 'Reception or admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   const bed = id ? await c.env.DB.prepare('SELECT id, bed_number FROM beds WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!bed) return c.json({ detail: 'Not found.' }, 404);
@@ -369,7 +406,7 @@ bedsRoutes.patch('/:pk/status', requireAuth, async (c) => {
 });
 
 bedsRoutes.get('/', requireAuth, async (c) => {
-  if (!isClinicalStaffUser(c.get('user')!)) return c.json({ detail: 'Not authorized.' }, 403);
+  if (!isReceptionOrAdmin(c.get('user')!)) return c.json({ detail: 'Reception or admin access required.' }, 403);
   return c.json(
     await fetchBedsDetailed(c.env.DB, true, {
       wardId: parseIntId(c.req.query('ward')) ?? undefined,
@@ -408,7 +445,7 @@ bedsRoutes.post('/', requireAuth, async (c) => {
 });
 
 bedsRoutes.get('/:pk', requireAuth, async (c) => {
-  if (!isClinicalStaffUser(c.get('user')!)) return c.json({ detail: 'Not authorized.' }, 403);
+  if (!isReceptionOrAdmin(c.get('user')!)) return c.json({ detail: 'Reception or admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   const [bed] = id ? await fetchBedsDetailed(c.env.DB, true, { id }) : [];
   if (!bed) return c.json({ detail: 'Not found.' }, 404);
@@ -416,7 +453,7 @@ bedsRoutes.get('/:pk', requireAuth, async (c) => {
 });
 
 async function updateBedHandler(c: Context<AppEnv>) {
-  if (!isClinicalStaffUser(c.get('user')!)) return c.json({ detail: 'Not authorized.' }, 403);
+  if (!isReceptionOrAdmin(c.get('user')!)) return c.json({ detail: 'Reception or admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   const existing = id ? await c.env.DB.prepare('SELECT * FROM beds WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!existing) return c.json({ detail: 'Not found.' }, 404);

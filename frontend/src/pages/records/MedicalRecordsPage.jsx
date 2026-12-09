@@ -29,7 +29,7 @@ const MedicalRecordsPage = () => {
   const isAuthorizedRecords = Boolean(
     isAuthenticated && user && ['patient', 'doctor', 'admin'].includes(user.role)
   );
-  const isClinician = user?.role === 'doctor' || user?.role === 'admin' || user?.is_staff;
+  const isClinician = user?.role === 'doctor' || user?.role === 'admin';
 
   const urlPatientId = searchParams.get('patient') || '';
   const urlOpenNew = searchParams.get('new') === '1';
