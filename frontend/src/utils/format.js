@@ -79,3 +79,14 @@ export const formatRoom = (value) => {
 export const tokenQrValue = (token, patientCodeFallback) =>
   token?.qr_data ||
   `SMARTCARE|TOKEN:${token.token_code}|PATIENT:${token.patient_code || patientCodeFallback || 'PAT'}|ROOM:${token.room_number || 'OPD'}|DATE:${token.appointment_date || ''}`;
+
+export const DISCHARGE_SUMMARY_SUGGESTION =
+  'Patient is clinically stable at discharge; continue prescribed medications and follow up as scheduled.';
+
+/** Accept visible placeholder on Tab when empty; manual typing or subsequent Tab works normally. */
+export const fillPlaceholderOnTab = (e, setter) => {
+  if (e.key === 'Tab' && !e.shiftKey && !e.currentTarget.value && e.currentTarget.placeholder) {
+    e.preventDefault();
+    setter(e.currentTarget.placeholder);
+  }
+};

@@ -24,7 +24,7 @@ import { useToast } from '../../context/ToastContext';
 import { apiErrorMessage } from '../../services/api';
 import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
-import { formatDateTime, humanize } from '../../utils/format';
+import { DISCHARGE_SUMMARY_SUGGESTION, fillPlaceholderOnTab, formatDateTime, humanize } from '../../utils/format';
 
 const WARD_TYPE_LABELS = {
   general: 'General ward',
@@ -1216,9 +1216,14 @@ const BedManagementDashboard = () => {
             autoFocus
             value={dischargeNotes}
             onChange={(e) => setDischargeNotes(e.target.value)}
-            placeholder="How the patient is at discharge, and the advice they go home with."
+            onKeyDown={(e) => fillPlaceholderOnTab(e, setDischargeNotes)}
+            aria-describedby="discharge-notes-hint"
+            placeholder={DISCHARGE_SUMMARY_SUGGESTION}
             className="input resize-none"
           />
+          <p id="discharge-notes-hint" className="field-hint">
+            Press Tab to insert this summary, or type manually.
+          </p>
         </div>
       </Modal>
 

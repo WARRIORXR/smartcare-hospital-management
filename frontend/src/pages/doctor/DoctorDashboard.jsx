@@ -20,7 +20,14 @@ import PatientJourneyModal from '../../components/common/PatientJourneyModal';
 import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
 import { CircleAlert, CircleCheck, RefreshCw, X } from 'lucide-react';
-import { formatDate, formatDateTime, GENDER_LABELS, toDateInput } from '../../utils/format';
+import {
+  DISCHARGE_SUMMARY_SUGGESTION,
+  fillPlaceholderOnTab,
+  formatDate,
+  formatDateTime,
+  GENDER_LABELS,
+  toDateInput,
+} from '../../utils/format';
 import { apiErrorMessage } from '../../services/api';
 
 // The same four ward types the ward beds page offers
@@ -1010,9 +1017,14 @@ const DoctorDashboard = () => {
                 autoFocus
                 value={dischargeNotes}
                 onChange={(e) => setDischargeNotes(e.target.value)}
-                placeholder="How the patient is at discharge, and the advice they go home with."
+                onKeyDown={(e) => fillPlaceholderOnTab(e, setDischargeNotes)}
+                aria-describedby="doctor-discharge-notes-hint"
+                placeholder={DISCHARGE_SUMMARY_SUGGESTION}
                 className="input resize-none"
               />
+              <p id="doctor-discharge-notes-hint" className="field-hint">
+                Press Tab to insert this summary, or type manually.
+              </p>
             </div>
 
             {dialogError && (
