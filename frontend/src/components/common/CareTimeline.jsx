@@ -141,9 +141,10 @@ const badgeFor = (event) => {
 const CareTimeline = ({ journey, downloadingKey = null, onDownloadReport, onDownloadInvoice }) => {
   const [filter, setFilter] = useState('all');
   const events = buildEvents(journey);
-  const filters = FILTERS.map((f) => ({ ...f, count: events.filter((e) => e.type === f.id).length })).filter(
-    (f) => f.count > 0
-  );
+  const restricted = journey?.restricted_modules || {};
+  const filters = FILTERS.filter((f) => !(f.id === 'record' && restricted.records) && !(f.id === 'invoice' && restricted.billing))
+    .map((f) => ({ ...f, count: events.filter((e) => e.type === f.id).length }))
+    .filter((f) => f.count > 0);
   const shown = filter === 'all' ? events : events.filter((e) => e.type === filter);
 
   if (events.length === 0) {

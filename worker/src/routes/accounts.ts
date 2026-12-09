@@ -1,10 +1,12 @@
 import { Hono, type Context } from 'hono';
 import {
   blacklistToken,
+  getJwtSecret,
   hashPassword,
   isTokenBlacklisted,
   issueTokenPair,
   requireAuth,
+  tryConsumeToken,
   validatePasswordComplexity,
   verifyJwt,
   verifyPassword,
@@ -31,10 +33,18 @@ import {
   getClientIp,
   isAdminUser,
   isAnyStaffUser,
+  isClinicalStaffUser,
   isPatientAllocatedToDoctor,
+  isReceptionOrAdmin,
+  isUniqueConstraintError,
+  isValidEmail,
+  isValidYmd,
   loadAuthUserById,
   nowIso,
+  parseBooleanFlag,
   parseIntId,
+  parseNonNegMoney,
+  parsePositiveInt,
   recordAuditLog,
   round2,
   serializeUserSummary,
@@ -69,7 +79,8 @@ async function computeAnalyticsData(db: D1Database): Promise<AnalyticsReportPayl
     else if (st === 'cancelled') cancelledCount++;
 
     if (st === 'called' || st === 'in_progress' || st === 'completed') {
-      const diff = (Date.parse(String(t.updated_at)) - Date.parse(String(t.created_at))) / 60000;
+      const startBaseline = Math.max(Date.parse(String(t.created_at)), Date.parse(`${today}T00:00:00Z`) - 330 * 60000);
+      const diff = (Date.parse(String(t.updated_at)) - startBaseline) / 60000;
       if (Number.isFinite(diff) && diff >= 0) waitTimes.push(diff);
     }
   }
@@ -136,7 +147,11 @@ async function computeAnalyticsData(db: D1Database): Promise<AnalyticsReportPayl
     deptChartData = allDepts.map((d) => map.get(Number(d.id)) ?? 0);
   }
 
-  const bedRows = (await db.prepare('SELECT status, ward_id FROM beds').all<Record<string, unknown>>()).results;
+  const bedRows = (
+    await db
+      .prepare('SELECT b.status, b.ward_id FROM beds b JOIN wards w ON w.id = b.ward_id WHERE w.is_active = 1')
+      .all<Record<string, unknown>>()
+  ).results;
   const totalBeds = bedRows.length;
   const occupiedBeds = bedRows.filter((b) => b.status === 'occupied').length;
   const availableBeds = bedRows.filter((b) => b.status === 'available').length;
@@ -172,14 +187,15 @@ async function computeAnalyticsData(db: D1Database): Promise<AnalyticsReportPayl
   for (const bg of ALL_BLOOD_GROUPS) {
     const s = stockMap.get(bg);
     const units = s ? s.units_available : 0;
+    const threshold = s ? s.minimum_threshold : 3;
     totalBloodUnits += units;
-    const isLow = units < 3;
+    const isLow = units < threshold;
     if (isLow) {
       lowStockAlerts.push({
         blood_group: bg,
         units_available: units,
-        minimum_threshold: 3,
-        shortage: Math.max(0, 3 - units),
+        minimum_threshold: threshold,
+        shortage: Math.max(0, threshold - units),
         expiry_date: s?.expiry_date ?? null,
       });
     }
@@ -293,47 +309,42 @@ accountsRoutes.post('/login', async (c) => {
     return c.json({ detail: 'Must include "username" and "password".' }, 400);
   }
 
+  const secret = getJwtSecret(c.env);
+  if (!secret) {
+    return c.json({ detail: 'Authentication service misconfigured.' }, 500);
+  }
+
   const clientIp = getClientIp(c).slice(0, 64);
   const windowCutoff = new Date((unixNow() - 900) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const [acctFails, ipFails] = await Promise.all([
+  const [acctIpFails, ipFails] = await Promise.all([
     c.env.DB
-      .prepare(`SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = 'LOGIN_FAILED' AND LOWER(actor_username) = LOWER(?) AND created_at >= ?`)
-      .bind(username, windowCutoff)
+      .prepare(`SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = 'LOGIN_FAILED' AND LOWER(actor_username) = LOWER(?) AND ip_address = ? AND created_at >= ?`)
+      .bind(username, clientIp, windowCutoff)
       .first<{ cnt: number }>(),
     c.env.DB
       .prepare(`SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = 'LOGIN_FAILED' AND ip_address = ? AND created_at >= ?`)
       .bind(clientIp, windowCutoff)
       .first<{ cnt: number }>(),
   ]);
-  if (Number(acctFails?.cnt || 0) >= 5 || Number(ipFails?.cnt || 0) >= 25) {
+  if (Number(acctIpFails?.cnt || 0) >= 5 || Number(ipFails?.cnt || 0) >= 25) {
     c.header('Retry-After', '900');
     return c.json({ detail: 'Too many failed sign-in attempts. Wait a few minutes and try again.' }, 429);
   }
 
   const userRow = await c.env.DB
-    .prepare('SELECT id, password_hash, role, is_staff, is_active FROM users WHERE username = ?')
+    .prepare('SELECT id, password_hash, role, is_staff, is_active FROM users WHERE LOWER(username) = LOWER(?)')
     .bind(username)
     .first<Record<string, unknown>>();
 
   const allowDemoAdmin = c.env.ALLOW_DEMO_ADMIN === 'true';
-  if (userRow && !allowDemoAdmin && (userRow.role === 'admin' || userRow.is_staff) && password === 'admin123') {
+  const blockedDemoAdmin = Boolean(userRow && !allowDemoAdmin && (userRow.role === 'admin' || userRow.is_staff) && password === 'admin123');
+  if (blockedDemoAdmin || !userRow || !userRow.is_active || !(await verifyPassword(password, String(userRow.password_hash || '')))) {
     await recordAuditLog(c, {
       action: 'LOGIN_FAILED',
       resource_type: 'AuthSession',
       actor_username: username || 'unknown',
       actor_role: 'anonymous',
-      details: 'Blocked disabled demo administrator login attempt.',
-    });
-    return c.json({ detail: 'Demo administrator credentials are disabled in this environment.' }, 401);
-  }
-
-  if (!userRow || !userRow.is_active || !(await verifyPassword(password, String(userRow.password_hash || '')))) {
-    await recordAuditLog(c, {
-      action: 'LOGIN_FAILED',
-      resource_type: 'AuthSession',
-      actor_username: username || 'unknown',
-      actor_role: 'anonymous',
-      details: 'Invalid login credentials.',
+      details: blockedDemoAdmin ? 'Blocked disabled demo administrator login attempt.' : 'Invalid login credentials.',
     });
     return c.json({ detail: 'No active account found with the given credentials' }, 401);
   }
@@ -343,7 +354,7 @@ accountsRoutes.post('/login', async (c) => {
     return c.json({ detail: 'User account inactive.' }, 401);
   }
 
-  const { access, refresh } = await issueTokenPair(user, c.env.JWT_SECRET);
+  const { access, refresh } = await issueTokenPair(user, secret);
   const summary = serializeUserSummary(user);
 
   await recordAuditLog(c, {
@@ -360,13 +371,21 @@ accountsRoutes.post('/login', async (c) => {
 });
 
 accountsRoutes.post('/refresh', async (c) => {
+  const secret = getJwtSecret(c.env);
+  if (!secret) return c.json({ detail: 'Authentication service misconfigured.' }, 500);
+
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const refreshStr = String(body.refresh || '').trim();
   if (!refreshStr) {
     return c.json({ detail: 'Refresh token is required.' }, 400);
   }
-  const claims = await verifyJwt(refreshStr, c.env.JWT_SECRET);
-  if (!claims || claims.token_type !== 'refresh' || (await isTokenBlacklisted(c.env.DB, claims.jti))) {
+  const claims = await verifyJwt(refreshStr, secret);
+  if (!claims || claims.token_type !== 'refresh') {
+    return c.json({ detail: 'Token is invalid or expired', code: 'token_not_valid' }, 401);
+  }
+
+  const consumed = await tryConsumeToken(c.env.DB, claims.jti, claims.exp);
+  if (!consumed) {
     return c.json({ detail: 'Token is invalid or expired', code: 'token_not_valid' }, 401);
   }
 
@@ -375,12 +394,12 @@ accountsRoutes.post('/refresh', async (c) => {
     return c.json({ detail: 'User account not active.' }, 401);
   }
 
-  await blacklistToken(c.env.DB, claims.jti, claims.exp);
-  const tokens = await issueTokenPair(user, c.env.JWT_SECRET);
+  const tokens = await issueTokenPair(user, secret);
   return c.json(tokens);
 });
 
 accountsRoutes.post('/logout', requireAuth, async (c) => {
+  const user = c.get('user')!;
   const accessJti = c.get('jti');
   const accessExp = c.get('exp');
   if (accessJti) {
@@ -388,17 +407,20 @@ accountsRoutes.post('/logout', requireAuth, async (c) => {
   }
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const refreshStr = String(body.refresh || '').trim();
-  if (refreshStr) {
-    const claims = await verifyJwt(refreshStr, c.env.JWT_SECRET);
-    if (!claims || claims.token_type !== 'refresh') {
-      return c.json({ detail: 'Invalid refresh token.' }, 400);
+  const secret = getJwtSecret(c.env);
+  if (refreshStr && secret) {
+    const claims = await verifyJwt(refreshStr, secret);
+    if (claims && claims.token_type === 'refresh' && claims.user_id === user.id) {
+      await blacklistToken(c.env.DB, claims.jti, claims.exp);
     }
-    await blacklistToken(c.env.DB, claims.jti, claims.exp);
   }
   return c.json({ message: 'Signed out.' });
 });
 
 accountsRoutes.post('/register', async (c) => {
+  const secret = getJwtSecret(c.env);
+  if (!secret) return c.json({ detail: 'Authentication service misconfigured.' }, 500);
+
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const username = String(body.username || '').trim();
   const email = String(body.email || '').trim();
@@ -410,7 +432,7 @@ accountsRoutes.post('/register', async (c) => {
     return fail(c, 400, 'Public registration is restricted to patients only. Staff accounts must be created by an administrator.', 'role');
   }
   if (!username) return fail(c, 400, 'Username is required.', 'username');
-  if (!email || !email.includes('@')) return fail(c, 400, 'A valid email is required.', 'email');
+  if (!email || !isValidEmail(email)) return fail(c, 400, 'A valid email is required.', 'email');
   if (password !== passwordConfirm) return fail(c, 400, 'Passwords do not match.', 'password');
 
   const firstName = String(body.first_name || '').trim();
@@ -426,6 +448,10 @@ accountsRoutes.post('/register', async (c) => {
     return fail(c, 400, 'Please choose a valid blood group.', 'blood_group');
   }
   const normalizedBloodGroup = rawBloodGroup === 'unknown' ? '' : rawBloodGroup;
+  const rawDob = body.date_of_birth ? String(body.date_of_birth).trim() : '';
+  if (rawDob && (!isValidYmd(rawDob) || rawDob > todayIstDate())) {
+    return fail(c, 400, 'Please enter a valid date of birth.', 'date_of_birth');
+  }
 
   const pwErrors = validatePasswordComplexity(password, { username, email, first_name: firstName, last_name: lastName });
   if (pwErrors.length > 0) return c.json({ password: pwErrors }, 400);
@@ -437,33 +463,39 @@ accountsRoutes.post('/register', async (c) => {
 
   const pwHash = await hashPassword(password);
   const phone = String(body.phone || '').trim();
-  const insertUser = await c.env.DB
-    .prepare(
-      `INSERT INTO users (username, email, password_hash, first_name, last_name, role, phone, is_staff, is_superuser, is_active)
-       VALUES (?, ?, ?, ?, ?, 'patient', ?, 0, 0, 1)`
-    )
-    .bind(username, email, pwHash, firstName, lastName, phone)
-    .run();
+  let userId: number;
+  try {
+    const insertUser = await c.env.DB
+      .prepare(
+        `INSERT INTO users (username, email, password_hash, first_name, last_name, role, phone, is_staff, is_superuser, is_active)
+         VALUES (?, ?, ?, ?, ?, 'patient', ?, 0, 0, 1)`
+      )
+      .bind(username, email, pwHash, firstName, lastName, phone)
+      .run();
+    userId = Number(insertUser.meta.last_row_id);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      return fail(c, 400, 'A user with that username already exists.', 'username');
+    }
+    throw err;
+  }
 
-  const userId = Number(insertUser.meta.last_row_id);
   const patCode = `PAT-${String(userId).padStart(4, '0')}`;
-  await c.env.DB
-    .prepare(
-      `INSERT INTO patients (user_id, patient_id, date_of_birth, gender, blood_group, address)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      userId,
-      patCode,
-      body.date_of_birth ? String(body.date_of_birth) : null,
-      rawGender,
-      normalizedBloodGroup,
-      String(body.address || '')
-    )
-    .run();
+  try {
+    await c.env.DB
+      .prepare(
+        `INSERT INTO patients (user_id, patient_id, date_of_birth, gender, blood_group, address)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .bind(userId, patCode, rawDob || null, rawGender, normalizedBloodGroup, String(body.address || ''))
+      .run();
+  } catch (err) {
+    await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId).run().catch(() => {});
+    throw err;
+  }
 
   const user = (await loadAuthUserById(c.env.DB, userId)) as AuthUser;
-  const { access, refresh } = await issueTokenPair(user, c.env.JWT_SECRET);
+  const { access, refresh } = await issueTokenPair(user, secret);
 
   await recordAuditLog(c, {
     action: 'CREATE',
@@ -561,7 +593,7 @@ accountsRoutes.post('/password-reset/confirm', async (c) => {
   const userId = Number(resetRow.user_id);
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(pwHash, userId),
-    c.env.DB.prepare('UPDATE password_resets SET used = 1 WHERE id = ?').bind(Number(resetRow.reset_id)),
+    c.env.DB.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ?').bind(userId),
   ]);
 
   await recordAuditLog(c, {
@@ -615,7 +647,7 @@ accountsRoutes.get('/profile', requireAuth, async (c) => {
         specialization: String(d.specialization || ''),
         qualification: String(d.qualification || ''),
         experience_years: Number(d.experience_years || 5),
-        consultation_fee: round2(Number(d.consultation_fee || 500)).toFixed(2),
+        consultation_fee: round2(Number(d.consultation_fee ?? 500)).toFixed(2),
         room_number: String(d.room_number || 'Room 101'),
         avg_consult_minutes: Number(d.avg_consult_minutes || 15),
         available_days: String(d.available_days || 'Mon-Sat'),
@@ -664,8 +696,17 @@ accountsRoutes.post('/staff', requireAuth, async (c) => {
   if (!VALID_STAFF_ROLES.has(role)) return fail(c, 400, `Invalid role '${role}'.`, 'role');
 
   const effectiveEmail = email || `${username}@smartcare.hospital`;
+  if (email && !isValidEmail(email)) return fail(c, 400, 'Please provide a valid email address.', 'email');
   const pwErrors = validatePasswordComplexity(password, { username, email: effectiveEmail });
   if (pwErrors.length > 0) return c.json({ password: pwErrors }, 400);
+
+  let docDeptId: number | null = null;
+  if (role === 'doctor' && body.department !== undefined && body.department !== null && body.department !== '') {
+    docDeptId = parseIntId(body.department);
+    if (!docDeptId) return fail(c, 400, 'Invalid department ID.', 'department');
+    const deptExists = await c.env.DB.prepare('SELECT id FROM departments WHERE id = ?').bind(docDeptId).first();
+    if (!deptExists) return fail(c, 400, 'Selected department does not exist.', 'department');
+  }
 
   const dup = await c.env.DB
     .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)')
@@ -675,34 +716,47 @@ accountsRoutes.post('/staff', requireAuth, async (c) => {
 
   const pwHash = await hashPassword(password);
   const isStaff = role === 'admin' ? 1 : 0;
-  const res = await c.env.DB
-    .prepare(
-      `INSERT INTO users (username, email, password_hash, first_name, last_name, phone, role, is_staff, is_superuser, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`
-    )
-    .bind(
-      username,
-      email || `${username}@smartcare.hospital`,
-      pwHash,
-      String(body.first_name || ''),
-      String(body.last_name || ''),
-      String(body.phone || ''),
-      role,
-      isStaff
-    )
-    .run();
+  let newId: number;
+  try {
+    const res = await c.env.DB
+      .prepare(
+        `INSERT INTO users (username, email, password_hash, first_name, last_name, phone, role, is_staff, is_superuser, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`
+      )
+      .bind(
+        username,
+        effectiveEmail,
+        pwHash,
+        String(body.first_name || ''),
+        String(body.last_name || ''),
+        String(body.phone || ''),
+        role,
+        isStaff
+      )
+      .run();
+    newId = Number(res.meta.last_row_id);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      return c.json({ detail: 'Username or email already exists.' }, 400);
+    }
+    throw err;
+  }
 
-  const newId = Number(res.meta.last_row_id);
-  if (role === 'doctor') {
-    await c.env.DB
-      .prepare('INSERT INTO doctors (user_id, department_id, specialization, room_number) VALUES (?, ?, ?, ?)')
-      .bind(newId, parseIntId(body.department as string), String(body.specialization || ''), String(body.room_number || 'Room 101'))
-      .run();
-  } else if (role === 'patient') {
-    await c.env.DB
-      .prepare('INSERT INTO patients (user_id, patient_id) VALUES (?, ?)')
-      .bind(newId, `PAT-${String(newId).padStart(4, '0')}`)
-      .run();
+  try {
+    if (role === 'doctor') {
+      await c.env.DB
+        .prepare('INSERT INTO doctors (user_id, department_id, specialization, room_number) VALUES (?, ?, ?, ?)')
+        .bind(newId, docDeptId, String(body.specialization || ''), String(body.room_number || 'Room 101'))
+        .run();
+    } else if (role === 'patient') {
+      await c.env.DB
+        .prepare('INSERT INTO patients (user_id, patient_id) VALUES (?, ?)')
+        .bind(newId, `PAT-${String(newId).padStart(4, '0')}`)
+        .run();
+    }
+  } catch (err) {
+    await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(newId).run().catch(() => {});
+    throw err;
   }
 
   await recordAuditLog(c, {
@@ -836,7 +890,7 @@ accountsRoutes.get('/patients', requireAuth, async (c) => {
         .all<Record<string, unknown>>()
     ).results;
   } else if (!isAnyStaffUser(user)) {
-    return c.json([]);
+    return c.json({ detail: 'Role not authorized to view the patient directory.' }, 403);
   } else if (user.role === 'doctor' && !isAdminUser(user)) {
     if (!user.doctor_profile_id) return c.json([]);
     const docId = user.doctor_profile_id;
@@ -855,6 +909,11 @@ accountsRoutes.get('/patients', requireAuth, async (c) => {
           .bind(docId, docId, docId, q, q, q, q, q)
           .all<Record<string, unknown>>()
       ).results;
+      await recordAuditLog(c, {
+        action: 'VIEW',
+        resource_type: 'PatientDirectorySearch',
+        details: `Doctor searched allocated patients with query='${search.slice(0, 80)}'.`,
+      });
     } else {
       rows = (
         await c.env.DB
@@ -868,6 +927,32 @@ accountsRoutes.get('/patients', requireAuth, async (c) => {
           .all<Record<string, unknown>>()
       ).results;
     }
+  } else if (user.role === 'bloodbank_staff' && !isAdminUser(user)) {
+    rows = (
+      await c.env.DB
+        .prepare(
+          `SELECT p.id, p.user_id, p.patient_id, p.blood_group, p.created_at,
+                  u.first_name, u.last_name, u.username, u.role, u.is_active, u.date_joined
+           FROM patients p JOIN users u ON u.id = p.user_id ORDER BY p.created_at DESC`
+        )
+        .all<Record<string, unknown>>()
+    ).results;
+    return c.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        user: {
+          id: Number(r.user_id),
+          first_name: String(r.first_name || ''),
+          last_name: String(r.last_name || ''),
+          full_name: fullName(r.first_name as string, r.last_name as string, r.username as string),
+          role: String(r.role),
+          is_active: Boolean(r.is_active),
+        },
+        patient_id: r.patient_id ? String(r.patient_id) : null,
+        blood_group: String(r.blood_group || ''),
+        created_at: String(r.created_at),
+      }))
+    );
   } else {
     const search = c.req.query('search');
     if (search) {
@@ -952,7 +1037,9 @@ accountsRoutes.get('/patients/:pk/journey', requireAuth, async (c) => {
     }
     const numPk = parseIntId(pk);
     if (numPk) {
-      const pat = await c.env.DB.prepare('SELECT id FROM patients WHERE id = ? OR user_id = ? LIMIT 1').bind(numPk, numPk).first<Record<string, unknown>>();
+      const pat =
+        (await c.env.DB.prepare('SELECT id FROM patients WHERE id = ?').bind(numPk).first<Record<string, unknown>>()) ??
+        (await c.env.DB.prepare('SELECT id FROM patients WHERE user_id = ?').bind(numPk).first<Record<string, unknown>>());
       targetPatId = pat ? Number(pat.id) : null;
     }
     if (!targetPatId) return c.json({ detail: 'Patient profile not found.' }, 404);
@@ -989,12 +1076,15 @@ accountsRoutes.get('/patients/:pk/journey', requireAuth, async (c) => {
     details: `Accessed complete medical journey for ${patCode}.`,
   });
 
+  const canViewRecords = user.role === 'patient' || user.role === 'doctor' || isAdminUser(user);
+  const canViewBilling = user.role === 'patient' || isReceptionOrAdmin(user);
+
   const [tokens, admissions, bloodRequests, records, invoices] = await Promise.all([
     fetchTokensDetailed(c.env.DB, 'WHERE t.patient_id = ?', [targetPatId], 't.appointment_date DESC, t.created_at DESC'),
     fetchAdmissionsDetailed(c.env.DB, 'WHERE a.patient_id = ?', [targetPatId]),
     fetchBloodRequestsDetailed(c.env.DB, 'WHERE br.patient_id = ?', [targetPatId]),
-    fetchMedicalRecordsDetailed(c.env.DB, 'WHERE mr.patient_id = ?', [targetPatId]),
-    fetchInvoicesDetailed(c.env.DB, 'WHERE inv.patient_id = ?', [targetPatId]),
+    canViewRecords ? fetchMedicalRecordsDetailed(c.env.DB, 'WHERE mr.patient_id = ?', [targetPatId]) : Promise.resolve([]),
+    canViewBilling ? fetchInvoicesDetailed(c.env.DB, 'WHERE inv.patient_id = ?', [targetPatId]) : Promise.resolve([]),
   ]);
 
   const activeAdm = admissions.find((a) => a.status === 'admitted') ?? null;
@@ -1019,16 +1109,17 @@ accountsRoutes.get('/patients/:pk/journey', requireAuth, async (c) => {
       name: fullName(patRow.first_name as string, patRow.last_name as string, patRow.username as string),
       username: String(patRow.username),
       email: String(patRow.email || ''),
-      phone: String(patRow.phone || 'N/A'),
-      blood_group: String(patRow.blood_group && patRow.blood_group !== 'unknown' ? patRow.blood_group : 'Not Specified'),
-      gender:
-        patRow.gender === 'prefer_not_to_say'
-          ? 'Prefer not to say'
-          : String(patRow.gender || 'Not Specified'),
-      address: String(patRow.address || 'N/A'),
+      phone: String(patRow.phone || ''),
+      blood_group: String(patRow.blood_group && patRow.blood_group !== 'unknown' ? patRow.blood_group : ''),
+      gender: String(patRow.gender || ''),
+      address: String(patRow.address || ''),
       emergency_contact: patRow.emergency_contact_name
         ? `${String(patRow.emergency_contact_name)} (${String(patRow.emergency_contact_phone || '')})`
-        : 'N/A',
+        : '',
+    },
+    restricted_modules: {
+      records: !canViewRecords,
+      billing: !canViewBilling,
     },
     journey_summary: {
       total_opd_visits: tokens.length,
@@ -1075,8 +1166,9 @@ accountsRoutes.post('/departments', requireAuth, async (c) => {
 });
 
 accountsRoutes.get('/departments/:pk', requireAuth, async (c) => {
+  const user = c.get('user')!;
   const id = parseIntId(c.req.param('pk'));
-  const list = await fetchDepartmentsList(c.env.DB, true);
+  const list = await fetchDepartmentsList(c.env.DB, isAdminUser(user));
   const dept = list.find((d) => d.id === id);
   if (!dept) return c.json({ detail: 'Not found.' }, 404);
   return c.json(dept);
@@ -1090,12 +1182,17 @@ const updateDepartmentHandler = async (c: Context<AppEnv>) => {
   const existing = await c.env.DB.prepare('SELECT * FROM departments WHERE id = ?').bind(id).first<Record<string, unknown>>();
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
 
+  const nextName = body.name !== undefined ? String(body.name).trim() : String(existing.name);
+  if (!nextName) return fail(c, 400, 'Department name cannot be blank.', 'name');
+  const dup = await c.env.DB.prepare('SELECT id FROM departments WHERE name = ? AND id != ?').bind(nextName, id).first();
+  if (dup) return fail(c, 400, 'Department with this name already exists.', 'name');
+
   await c.env.DB
     .prepare('UPDATE departments SET name = ?, description = ?, is_active = ? WHERE id = ?')
     .bind(
-      body.name !== undefined ? String(body.name).trim() : String(existing.name),
+      nextName,
       body.description !== undefined ? String(body.description) : String(existing.description),
-      body.is_active !== undefined ? (body.is_active ? 1 : 0) : Number(existing.is_active),
+      parseBooleanFlag(body.is_active, Boolean(existing.is_active)) ? 1 : 0,
       id
     )
     .run();
@@ -1134,7 +1231,10 @@ accountsRoutes.patch('/doctors/toggle-availability', requireAuth, async (c) => {
   const doc = await c.env.DB.prepare('SELECT id, is_available FROM doctors WHERE id = ?').bind(docId).first<Record<string, unknown>>();
   if (!doc) return c.json({ detail: 'Doctor not found.' }, 404);
 
-  const nextVal = body.is_available === undefined || body.is_available === null ? !Boolean(doc.is_available) : Boolean(body.is_available);
+  const nextVal =
+    body.is_available === undefined || body.is_available === null
+      ? !Boolean(doc.is_available)
+      : parseBooleanFlag(body.is_available, Boolean(doc.is_available));
   await c.env.DB.prepare('UPDATE doctors SET is_available = ? WHERE id = ?').bind(nextVal ? 1 : 0, docId).run();
 
   return c.json({
@@ -1144,42 +1244,64 @@ accountsRoutes.patch('/doctors/toggle-availability', requireAuth, async (c) => {
   });
 });
 
+function sanitizeDoctorForPatient<T extends {
+  id: number;
+  doctor_name: string;
+  department: number | null;
+  department_name: string | null;
+  specialization: string;
+  qualification: string;
+  experience_years: number;
+  consultation_fee: string;
+  room_number: string;
+  avg_consult_minutes: number;
+  available_days: string;
+  is_available: boolean;
+  waiting_patients_count: number;
+  estimated_wait_time: number;
+  today_total_tokens: number;
+  current_serving_token: number;
+  average_rating: number | null;
+  feedback_count: number;
+  upcoming_leaves: Array<{ id: number; start_date: string; end_date: string }>;
+}>(doc: T) {
+  return {
+    id: doc.id,
+    doctor_name: doc.doctor_name,
+    department: doc.department,
+    department_name: doc.department_name,
+    specialization: doc.specialization,
+    qualification: doc.qualification,
+    experience_years: doc.experience_years,
+    consultation_fee: doc.consultation_fee,
+    room_number: doc.room_number,
+    avg_consult_minutes: doc.avg_consult_minutes,
+    available_days: doc.available_days,
+    is_available: doc.is_available,
+    waiting_patients_count: doc.waiting_patients_count,
+    estimated_wait_time: doc.estimated_wait_time,
+    today_total_tokens: doc.today_total_tokens,
+    current_serving_token: doc.current_serving_token,
+    average_rating: doc.average_rating,
+    feedback_count: doc.feedback_count,
+    upcoming_leaves: doc.upcoming_leaves.map((lv) => ({
+      id: lv.id,
+      start_date: lv.start_date,
+      end_date: lv.end_date,
+    })),
+  };
+}
+
 accountsRoutes.get('/doctors', async (c) => {
   const optionalUser = await getOptionalUser(c);
   const deptId = parseIntId(c.req.query('department'));
   const availableOnly = c.req.query('available')?.toLowerCase() === 'true';
   const search = c.req.query('search') || undefined;
   const list = await fetchDoctorsList(c.env.DB, { departmentId: deptId ?? undefined, availableOnly, search });
-  if (optionalUser) {
+  if (optionalUser && isAnyStaffUser(optionalUser)) {
     return c.json(list);
   }
-  return c.json(
-    list.map((doc) => ({
-      id: doc.id,
-      doctor_name: doc.doctor_name,
-      department: doc.department,
-      department_name: doc.department_name,
-      specialization: doc.specialization,
-      qualification: doc.qualification,
-      experience_years: doc.experience_years,
-      consultation_fee: doc.consultation_fee,
-      room_number: doc.room_number,
-      avg_consult_minutes: doc.avg_consult_minutes,
-      available_days: doc.available_days,
-      is_available: doc.is_available,
-      waiting_patients_count: doc.waiting_patients_count,
-      estimated_wait_time: doc.estimated_wait_time,
-      today_total_tokens: doc.today_total_tokens,
-      current_serving_token: doc.current_serving_token,
-      average_rating: doc.average_rating,
-      feedback_count: doc.feedback_count,
-      upcoming_leaves: doc.upcoming_leaves.map((lv) => ({
-        id: lv.id,
-        start_date: lv.start_date,
-        end_date: lv.end_date,
-      })),
-    }))
-  );
+  return c.json(list.map(sanitizeDoctorForPatient));
 });
 
 accountsRoutes.post('/doctors', requireAuth, async (c) => {
@@ -1190,114 +1312,174 @@ accountsRoutes.post('/doctors', requireAuth, async (c) => {
   if (!username) return fail(c, 400, 'Username is required to create a doctor.', 'username');
   if (!password) return fail(c, 400, 'A strong password is required to create a doctor.', 'password');
 
-  const pwErrors = validatePasswordComplexity(password, { username });
+  const email = String(body.email || `${username}@hospital.local`).trim();
+  if (!isValidEmail(email)) return fail(c, 400, 'A valid email is required.', 'email');
+
+  let deptId: number | null = null;
+  if (body.department !== undefined && body.department !== null && body.department !== '') {
+    deptId = parseIntId(body.department);
+    if (!deptId) return fail(c, 400, 'Invalid department ID.', 'department');
+    const deptRow = await c.env.DB.prepare('SELECT id FROM departments WHERE id = ?').bind(deptId).first();
+    if (!deptRow) return fail(c, 400, 'Selected department does not exist.', 'department');
+  }
+
+  const expYears = body.experience_years === undefined || body.experience_years === '' ? 5 : parseNonNegMoney(body.experience_years);
+  if (expYears === null || !Number.isInteger(expYears)) return fail(c, 400, 'Experience years must be a non-negative integer.', 'experience_years');
+  const consultFee = body.consultation_fee === undefined || body.consultation_fee === '' ? 500 : parseNonNegMoney(body.consultation_fee);
+  if (consultFee === null) return fail(c, 400, 'Consultation fee must be a non-negative amount.', 'consultation_fee');
+  const avgMins = body.avg_consult_minutes === undefined || body.avg_consult_minutes === '' ? 15 : parsePositiveInt(body.avg_consult_minutes);
+  if (avgMins === null) return fail(c, 400, 'Average consult minutes must be at least 1.', 'avg_consult_minutes');
+
+  const pwErrors = validatePasswordComplexity(password, { username, email });
   if (pwErrors.length > 0) return c.json({ password: pwErrors }, 400);
 
-  const dup = await c.env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
+  const dup = await c.env.DB.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').bind(username).first();
   if (dup) return fail(c, 400, 'This username already exists.', 'username');
 
   const pwHash = await hashPassword(password);
-  const uRes = await c.env.DB
-    .prepare(
-      `INSERT INTO users (username, email, password_hash, first_name, last_name, phone, role, is_staff, is_superuser, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, 'doctor', 0, 0, 1)`
-    )
-    .bind(
-      username,
-      String(body.email || `${username}@hospital.local`),
-      pwHash,
-      String(body.first_name || ''),
-      String(body.last_name || ''),
-      String(body.phone || '')
-    )
-    .run();
+  let userId: number;
+  try {
+    const uRes = await c.env.DB
+      .prepare(
+        `INSERT INTO users (username, email, password_hash, first_name, last_name, phone, role, is_staff, is_superuser, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, 'doctor', 0, 0, 1)`
+      )
+      .bind(
+        username,
+        email,
+        pwHash,
+        String(body.first_name || ''),
+        String(body.last_name || ''),
+        String(body.phone || '')
+      )
+      .run();
+    userId = Number(uRes.meta.last_row_id);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) return fail(c, 400, 'This username already exists.', 'username');
+    throw err;
+  }
 
-  const userId = Number(uRes.meta.last_row_id);
-  const dRes = await c.env.DB
-    .prepare(
-      `INSERT INTO doctors (user_id, department_id, specialization, qualification, experience_years, consultation_fee, room_number, avg_consult_minutes, available_days, is_available)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      userId,
-      parseIntId(body.department as string),
-      String(body.specialization || ''),
-      String(body.qualification || 'MBBS, MD'),
-      Number(body.experience_years ?? 5),
-      Number(body.consultation_fee ?? 500),
-      String(body.room_number || 'Room 101'),
-      Number(body.avg_consult_minutes ?? 15),
-      String(body.available_days || 'Mon-Sat'),
-      body.is_available === false ? 0 : 1
-    )
-    .run();
+  let docId: number;
+  try {
+    const dRes = await c.env.DB
+      .prepare(
+        `INSERT INTO doctors (user_id, department_id, specialization, qualification, experience_years, consultation_fee, room_number, avg_consult_minutes, available_days, is_available)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        userId,
+        deptId,
+        String(body.specialization || ''),
+        String(body.qualification || 'MBBS, MD'),
+        expYears,
+        consultFee,
+        String(body.room_number || 'Room 101'),
+        avgMins,
+        String(body.available_days || 'Mon-Sat'),
+        parseBooleanFlag(body.is_available, true) ? 1 : 0
+      )
+      .run();
+    docId = Number(dRes.meta.last_row_id);
+  } catch (err) {
+    await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId).run().catch(() => {});
+    throw err;
+  }
 
-  const [created] = await fetchDoctorsList(c.env.DB, { id: Number(dRes.meta.last_row_id) });
+  const [created] = await fetchDoctorsList(c.env.DB, { id: docId });
   return c.json(created, 201);
 });
 
 accountsRoutes.get('/doctors/:pk', requireAuth, async (c) => {
+  const user = c.get('user')!;
   const id = parseIntId(c.req.param('pk'));
   if (!id) return c.json({ detail: 'Not found.' }, 404);
   const [doc] = await fetchDoctorsList(c.env.DB, { id });
   if (!doc) return c.json({ detail: 'Not found.' }, 404);
-  return c.json(doc);
+  return c.json(isAnyStaffUser(user) ? doc : sanitizeDoctorForPatient(doc));
 });
 
-async function updateDoctorHandler(c: { req: { param: (k: string) => string; json: <T>() => Promise<T> }; env: AppEnv['Bindings']; get: (k: 'user') => AuthUser | undefined; json: (d: unknown, s?: number) => Response }) {
+const updateDoctorHandler = async (c: Context<AppEnv>) => {
   const user = c.get('user')!;
   if (!isAdminUser(user)) return c.json({ detail: 'Admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
   if (!id) return c.json({ detail: 'Not found.' }, 404);
-  const existing = await c.env.DB.prepare('SELECT d.*, u.first_name, u.last_name, u.email, u.phone FROM doctors d JOIN users u ON u.id = d.user_id WHERE d.id = ?').bind(id).first<Record<string, unknown>>();
+  const existing = await c.env.DB.prepare('SELECT d.*, u.username, u.first_name, u.last_name, u.email, u.phone FROM doctors d JOIN users u ON u.id = d.user_id WHERE d.id = ?').bind(id).first<Record<string, unknown>>();
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
 
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const userId = Number(existing.user_id);
 
+  let nextDeptId = existing.department_id as number | null;
+  if (body.department !== undefined) {
+    if (body.department === null || body.department === '') {
+      nextDeptId = null;
+    } else {
+      nextDeptId = parseIntId(body.department);
+      if (!nextDeptId) return fail(c, 400, 'Invalid department ID.', 'department');
+      const deptRow = await c.env.DB.prepare('SELECT id FROM departments WHERE id = ?').bind(nextDeptId).first();
+      if (!deptRow) return fail(c, 400, 'Selected department does not exist.', 'department');
+    }
+  }
+
+  const nextExpYears = body.experience_years !== undefined ? parseNonNegMoney(body.experience_years) : Number(existing.experience_years);
+  if (nextExpYears === null || !Number.isInteger(nextExpYears)) return fail(c, 400, 'Experience years must be a non-negative integer.', 'experience_years');
+  const nextFee = body.consultation_fee !== undefined ? parseNonNegMoney(body.consultation_fee) : Number(existing.consultation_fee);
+  if (nextFee === null) return fail(c, 400, 'Consultation fee must be a non-negative amount.', 'consultation_fee');
+  const nextAvgMins = body.avg_consult_minutes !== undefined ? parsePositiveInt(body.avg_consult_minutes) : Number(existing.avg_consult_minutes);
+  if (nextAvgMins === null) return fail(c, 400, 'Average consult minutes must be at least 1.', 'avg_consult_minutes');
+
   if (body.password) {
-    const pwErr = validatePasswordComplexity(String(body.password));
+    const pwErr = validatePasswordComplexity(String(body.password), {
+      username: String(existing.username),
+      email: String(existing.email || ''),
+    });
     if (pwErr.length > 0) return c.json({ password: pwErr }, 400);
     await c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(String(body.password)), userId).run();
   }
 
-  await c.env.DB
-    .prepare('UPDATE users SET first_name = ?, last_name = ?, email = ?, phone = ? WHERE id = ?')
-    .bind(
-      body.first_name !== undefined ? String(body.first_name) : String(existing.first_name),
-      body.last_name !== undefined ? String(body.last_name) : String(existing.last_name),
-      body.email !== undefined ? String(body.email) : String(existing.email),
-      body.phone !== undefined ? String(body.phone) : String(existing.phone),
-      userId
-    )
-    .run();
+  await c.env.DB.batch([
+    c.env.DB
+      .prepare('UPDATE users SET first_name = ?, last_name = ?, email = ?, phone = ? WHERE id = ?')
+      .bind(
+        body.first_name !== undefined ? String(body.first_name) : String(existing.first_name),
+        body.last_name !== undefined ? String(body.last_name) : String(existing.last_name),
+        body.email !== undefined ? String(body.email) : String(existing.email),
+        body.phone !== undefined ? String(body.phone) : String(existing.phone),
+        userId
+      ),
+    c.env.DB
+      .prepare(
+        `UPDATE doctors SET department_id = ?, specialization = ?, qualification = ?, experience_years = ?,
+         consultation_fee = ?, room_number = ?, avg_consult_minutes = ?, available_days = ?, is_available = ?
+         WHERE id = ?`
+      )
+      .bind(
+        nextDeptId,
+        body.specialization !== undefined ? String(body.specialization) : String(existing.specialization),
+        body.qualification !== undefined ? String(body.qualification) : String(existing.qualification),
+        nextExpYears,
+        nextFee,
+        body.room_number !== undefined ? String(body.room_number) : String(existing.room_number),
+        nextAvgMins,
+        body.available_days !== undefined ? String(body.available_days) : String(existing.available_days),
+        parseBooleanFlag(body.is_available, Boolean(existing.is_available)) ? 1 : 0,
+        id
+      ),
+  ]);
 
-  await c.env.DB
-    .prepare(
-      `UPDATE doctors SET department_id = ?, specialization = ?, qualification = ?, experience_years = ?,
-       consultation_fee = ?, room_number = ?, avg_consult_minutes = ?, available_days = ?, is_available = ?
-       WHERE id = ?`
-    )
-    .bind(
-      body.department !== undefined ? parseIntId(body.department as string) : (existing.department_id as number | null),
-      body.specialization !== undefined ? String(body.specialization) : String(existing.specialization),
-      body.qualification !== undefined ? String(body.qualification) : String(existing.qualification),
-      body.experience_years !== undefined ? Number(body.experience_years) : Number(existing.experience_years),
-      body.consultation_fee !== undefined ? Number(body.consultation_fee) : Number(existing.consultation_fee),
-      body.room_number !== undefined ? String(body.room_number) : String(existing.room_number),
-      body.avg_consult_minutes !== undefined ? Number(body.avg_consult_minutes) : Number(existing.avg_consult_minutes),
-      body.available_days !== undefined ? String(body.available_days) : String(existing.available_days),
-      body.is_available !== undefined ? (body.is_available ? 1 : 0) : Number(existing.is_available),
-      id
-    )
-    .run();
+  await recordAuditLog(c, {
+    action: 'UPDATE',
+    resource_type: 'DoctorProfile',
+    resource_id: id,
+    details: `Updated doctor profile #${id} (@${String(existing.username)}).`,
+  });
 
   const [updated] = await fetchDoctorsList(c.env.DB, { id });
   return c.json(updated);
-}
+};
 
-accountsRoutes.put('/doctors/:pk', requireAuth, async (c) => updateDoctorHandler(c as never));
-accountsRoutes.patch('/doctors/:pk', requireAuth, async (c) => updateDoctorHandler(c as never));
+accountsRoutes.put('/doctors/:pk', requireAuth, updateDoctorHandler);
+accountsRoutes.patch('/doctors/:pk', requireAuth, updateDoctorHandler);
 
 accountsRoutes.delete('/doctors/:pk', requireAuth, async (c) => {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);
@@ -1310,15 +1492,19 @@ accountsRoutes.delete('/doctors/:pk', requireAuth, async (c) => {
 
 accountsRoutes.get('/leaves', requireAuth, async (c) => {
   const user = c.get('user')!;
+  if (!isClinicalStaffUser(user)) {
+    return c.json({ detail: 'Only doctors and administrative staff can view leave schedules.' }, 403);
+  }
   const docParam = parseIntId(c.req.query('doctor'));
   let where = '';
   const binds: unknown[] = [];
-  if (docParam) {
-    where = 'WHERE dl.doctor_id = ?';
-    binds.push(docParam);
-  } else if (user.role === 'doctor' && user.doctor_profile_id) {
+  if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id) return c.json([]);
     where = 'WHERE dl.doctor_id = ?';
     binds.push(user.doctor_profile_id);
+  } else if (docParam) {
+    where = 'WHERE dl.doctor_id = ?';
+    binds.push(docParam);
   }
 
   const rows = await c.env.DB
@@ -1356,6 +1542,8 @@ accountsRoutes.post('/leaves', requireAuth, async (c) => {
   } else if (isAdminUser(user)) {
     docId = parseIntId(body.doctor as string);
     if (!docId) return fail(c, 400, 'Admin must specify a doctor ID.', 'doctor');
+    const docExists = await c.env.DB.prepare('SELECT id FROM doctors WHERE id = ?').bind(docId).first();
+    if (!docExists) return fail(c, 404, 'Doctor not found.', 'doctor');
   } else {
     return c.json({ detail: 'Only doctors or administrators can schedule leave.' }, 403);
   }
@@ -1363,6 +1551,7 @@ accountsRoutes.post('/leaves', requireAuth, async (c) => {
   const startDate = String(body.start_date || '').trim();
   const endDate = String(body.end_date || '').trim();
   if (!startDate || !endDate) return c.json({ detail: 'start_date and end_date are required.' }, 400);
+  if (!isValidYmd(startDate) || !isValidYmd(endDate)) return fail(c, 400, 'Leave dates must use YYYY-MM-DD format.', 'start_date');
   if (endDate < startDate) return fail(c, 400, 'End date cannot be earlier than start date.', 'end_date');
 
   const res = await c.env.DB
@@ -1411,15 +1600,21 @@ accountsRoutes.get('/feedback', requireAuth, async (c) => {
   let where = '';
   const binds: unknown[] = [];
 
-  if (docParam) {
-    where = 'WHERE f.doctor_id = ?';
-    binds.push(docParam);
-  } else if (user.role === 'doctor' && user.doctor_profile_id) {
+  if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id) return c.json([]);
     where = 'WHERE f.doctor_id = ?';
     binds.push(user.doctor_profile_id);
-  } else if (user.role === 'patient' && user.patient_profile_id) {
+  } else if (user.role === 'patient' && !isAdminUser(user)) {
+    if (!user.patient_profile_id) return c.json([]);
     where = 'WHERE f.patient_id = ?';
     binds.push(user.patient_profile_id);
+  } else if (isAdminUser(user)) {
+    if (docParam) {
+      where = 'WHERE f.doctor_id = ?';
+      binds.push(docParam);
+    }
+  } else {
+    return c.json({ detail: 'Not authorized to view patient feedback.' }, 403);
   }
 
   const rows = await c.env.DB
@@ -1467,6 +1662,8 @@ accountsRoutes.post('/feedback', requireAuth, async (c) => {
   const comment = String(body.comment || '');
 
   if (!docId) return fail(c, 400, 'This field is required.', 'doctor');
+  const docRow = await c.env.DB.prepare('SELECT id FROM doctors WHERE id = ?').bind(docId).first();
+  if (!docRow) return fail(c, 404, 'Doctor not found.', 'doctor');
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) return fail(c, 400, 'Rating must be between 1 and 5.', 'rating');
 
   if (tokenId) {

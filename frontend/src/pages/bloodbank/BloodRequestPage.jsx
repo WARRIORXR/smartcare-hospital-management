@@ -12,7 +12,10 @@ import { Phone, Siren, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import bloodBankService from '../../services/bloodBankService';
 import bedService from '../../services/bedService';
+import hospitalService from '../../services/hospitalService';
 import PatientJourneyModal from '../../components/common/PatientJourneyModal';
+import Modal from '../../components/common/Modal';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageLoader from '../../components/common/PageLoader';
 import { useToast } from '../../context/ToastContext';
 import { apiErrorMessage } from '../../services/api';
@@ -35,15 +38,23 @@ const BloodRequestPage = () => {
   const isMedicalStaff =
     user?.role === 'bloodbank_staff' ||
     user?.role === 'admin';
+  const canViewBloodBank = isMedicalStaff;
   const canLoadInpatients = Boolean(
     user && (user.role === 'patient' || ['admin', 'reception'].includes(user.role))
+  );
+  const canPickPatientDirectory = Boolean(
+    user && ['bloodbank_staff', 'reception', 'admin'].includes(user.role)
   );
 
   // Requests Data
   const [requests, setRequests] = useState([]);
+  const [patientsDirectory, setPatientsDirectory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [updatingId, setUpdatingId] = useState(null);
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [cancelTarget, setCancelTarget] = useState(null);
   const [formError, setFormError] = useState(null);
   const actionRef = useRef(false);
 
@@ -77,12 +88,15 @@ const BloodRequestPage = () => {
   // Fetch Live Stock, Requests & Active Inpatients
   const loadData = useCallback(async () => {
     try {
-      const [stockData, reqData, inpatientsData] = await Promise.all([
+      const [stockData, reqData, inpatientsData, patientsData] = await Promise.all([
         bloodBankService.getLiveStock(),
         bloodBankService.getRequests(),
         canLoadInpatients
           ? bedService.getActiveAdmissions().catch(() => ({ admissions: [] }))
           : Promise.resolve({ admissions: [] }),
+        canPickPatientDirectory
+          ? hospitalService.getPatients().catch(() => [])
+          : Promise.resolve([]),
       ]);
 
       const stockMap = {};
@@ -92,13 +106,14 @@ const BloodRequestPage = () => {
       setLiveStock(stockMap);
       setRequests(reqData || []);
       setInpatients(inpatientsData?.admissions || (Array.isArray(inpatientsData) ? inpatientsData : []));
+      setPatientsDirectory(Array.isArray(patientsData) ? patientsData : patientsData?.results || []);
     } catch (err) {
       console.error('Failed to load blood requests data', err);
       showToast('Could not load the blood requests. Try again.', 'error');
     } finally {
       setLoading(false);
     }
-  }, [canLoadInpatients, showToast]);
+  }, [canLoadInpatients, canPickPatientDirectory, showToast]);
 
   useEffect(() => {
     if (!isAuthUser) return undefined;
@@ -191,13 +206,13 @@ const BloodRequestPage = () => {
     }
   };
 
-  // Staff status update (Fulfill / Reject)
-  const handleUpdateStatus = async (requestId, newStatus) => {
+  // Staff / Patient status update (Fulfill / Reject / Cancel)
+  const handleUpdateStatus = async (requestId, newStatus, rejectionReason = '') => {
     if (actionRef.current) return;
     actionRef.current = true;
     setUpdatingId(requestId);
     try {
-      const res = await bloodBankService.updateRequestStatus(requestId, newStatus);
+      const res = await bloodBankService.updateRequestStatus(requestId, newStatus, rejectionReason);
       showToast(res.message || `Request marked ${newStatus}.`, 'success');
       await loadData();
     } catch (err) {
@@ -234,14 +249,16 @@ const BloodRequestPage = () => {
           <p className="page-desc">Ask the blood bank for units, then follow each request until it is fulfilled.</p>
         </div>
 
-        <div className="page-actions">
-          <Link to="/bloodbank/stock" className="btn btn-secondary">
-            Blood stock
-          </Link>
-          <Link to="/bloodbank/donors" className="btn btn-secondary">
-            Donors
-          </Link>
-        </div>
+        {canViewBloodBank && (
+          <div className="page-actions">
+            <Link to="/bloodbank/stock" className="btn btn-secondary">
+              Blood stock
+            </Link>
+            <Link to="/bloodbank/donors" className="btn btn-secondary">
+              Donors
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* Matching donors when the group requested is short */}
@@ -330,6 +347,42 @@ const BloodRequestPage = () => {
                 {inpatients.map((adm) => (
                   <option key={adm.id} value={adm.id}>
                     {adm.patient_name} · {adm.ward_name}, bed {adm.bed_number}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {canPickPatientDirectory && patientsDirectory.length > 0 && (
+            <div>
+              <label htmlFor="req-pat-link" className="label">
+                Link registered patient <span className="font-normal text-faint">(optional)</span>
+              </label>
+              <select
+                id="req-pat-link"
+                value={formData.patient_id || ''}
+                onChange={(e) => {
+                  const pid = e.target.value;
+                  const pat = patientsDirectory.find((p) => String(p.id) === String(pid));
+                  if (!pat) {
+                    setFormData((prev) => ({ ...prev, patient_id: null }));
+                    return;
+                  }
+                  const full = `${pat.user?.first_name || ''} ${pat.user?.last_name || ''}`.trim() || pat.user?.full_name || '';
+                  setFormData((prev) => ({
+                    ...prev,
+                    patient_id: pat.id,
+                    patient_name: full || prev.patient_name,
+                    blood_group: pat.blood_group && BLOOD_GROUPS.includes(pat.blood_group) ? pat.blood_group : prev.blood_group,
+                  }));
+                }}
+                className="input"
+              >
+                <option value="">Not linked / enter name manually</option>
+                {patientsDirectory.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.user?.first_name} {p.user?.last_name || ''} · {p.patient_id}
+                    {p.blood_group ? ` (${p.blood_group})` : ''}
                   </option>
                 ))}
               </select>
@@ -513,7 +566,7 @@ const BloodRequestPage = () => {
                     <th scope="col" className="th">Urgency</th>
                     <th scope="col" className="th">Status</th>
                     <th scope="col" className="th text-right">In stock</th>
-                    {isMedicalStaff && <th scope="col" className="th text-right">Action</th>}
+                    {(isMedicalStaff || user?.role === 'patient') && <th scope="col" className="th text-right">Action</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -558,6 +611,9 @@ const BloodRequestPage = () => {
                         <span className={`badge ${STATUS_BADGE[req.status] || 'badge-neutral'}`}>
                           {req.status_display || humanize(req.status)}
                         </span>
+                        {req.status === 'rejected' && req.rejection_reason && (
+                          <p className="mt-1 max-w-44 text-xs text-muted">{req.rejection_reason}</p>
+                        )}
                       </td>
 
                       <td className="td text-right">
@@ -571,9 +627,9 @@ const BloodRequestPage = () => {
                         )}
                       </td>
 
-                      {isMedicalStaff && (
+                      {(isMedicalStaff || user?.role === 'patient') && (
                         <td className="td text-right">
-                          {req.status === 'pending' && (
+                          {isMedicalStaff && (req.status === 'pending' || req.status === 'approved') && (
                             <div className="flex justify-end gap-2">
                               <button
                                 type="button"
@@ -585,13 +641,26 @@ const BloodRequestPage = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleUpdateStatus(req.id, 'rejected')}
+                                onClick={() => {
+                                  setRejectReason('');
+                                  setRejectTarget(req);
+                                }}
                                 disabled={updatingId === req.id}
                                 className="btn btn-danger-quiet btn-sm"
                               >
                                 Reject
                               </button>
                             </div>
+                          )}
+                          {!isMedicalStaff && user?.role === 'patient' && req.status === 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => setCancelTarget(req)}
+                              disabled={updatingId === req.id}
+                              className="btn btn-danger-quiet btn-sm"
+                            >
+                              Cancel
+                            </button>
                           )}
                         </td>
                       )}
@@ -604,12 +673,68 @@ const BloodRequestPage = () => {
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline px-5 py-3 text-[13px] text-muted">
             <span>Emergency is for a transfusion right away, urgent within two hours, normal for a planned procedure.</span>
-            <Link to="/bloodbank/stock" className="font-medium text-cobalt hover:underline">
-              Blood stock
-            </Link>
+            {canViewBloodBank && (
+              <Link to="/bloodbank/stock" className="font-medium text-cobalt hover:underline">
+                Blood stock
+              </Link>
+            )}
           </div>
         </div>
       </div>
+
+      <Modal
+        open={Boolean(rejectTarget)}
+        onClose={() => setRejectTarget(null)}
+        title={`Reject request #${rejectTarget?.id || ''}?`}
+        subtitle={rejectTarget ? `${rejectTarget.units_required}u of ${rejectTarget.blood_group} for ${rejectTarget.patient_name}` : ''}
+        footer={
+          <>
+            <button type="button" onClick={() => setRejectTarget(null)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const target = rejectTarget;
+                const reason = rejectReason.trim();
+                setRejectTarget(null);
+                if (target) handleUpdateStatus(target.id, 'rejected', reason);
+              }}
+              className="btn btn-danger"
+            >
+              Reject request
+            </button>
+          </>
+        }
+      >
+        <div>
+          <label htmlFor="reject-reason" className="label">
+            Reason <span className="font-normal text-faint">(optional)</span>
+          </label>
+          <textarea
+            id="reject-reason"
+            rows={3}
+            placeholder="Stock mismatch, duplicate request, or alternate plan"
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            className="input resize-none"
+          />
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title={`Cancel blood request #${cancelTarget?.id || ''}?`}
+        message={cancelTarget ? `Withdraw request for ${cancelTarget.units_required}u of ${cancelTarget.blood_group}.` : ''}
+        confirmLabel="Cancel request"
+        danger
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={() => {
+          const target = cancelTarget;
+          setCancelTarget(null);
+          if (target) handleUpdateStatus(target.id, 'cancelled');
+        }}
+      />
 
       {/* ── Cross-Module Unified Patient Journey Modal ── */}
       <PatientJourneyModal

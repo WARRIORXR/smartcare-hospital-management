@@ -46,6 +46,7 @@ const AdminDoctorManagement = () => {
 
   // Modal states
   const [showDeptModal, setShowDeptModal] = useState(false);
+  const [deptSaving, setDeptSaving] = useState(false);
   const [editingDept, setEditingDept] = useState(null);
   const [deptForm, setDeptForm] = useState({ name: '', description: '', is_active: true });
 
@@ -62,6 +63,7 @@ const AdminDoctorManagement = () => {
   });
 
   const [showDoctorModal, setShowDoctorModal] = useState(false);
+  const [doctorSaving, setDoctorSaving] = useState(false);
   const [editingDoctor, setEditingDoctor] = useState(null);
   const [doctorForm, setDoctorForm] = useState({
     username: '',
@@ -139,7 +141,9 @@ const AdminDoctorManagement = () => {
 
   const handleSaveDept = async (e) => {
     e.preventDefault();
+    if (deptSaving) return;
     try {
+      setDeptSaving(true);
       if (editingDept) {
         await hospitalService.updateDepartment(editingDept.id, deptForm);
         showToast(`${deptForm.name.trim()} updated.`, 'success');
@@ -151,6 +155,8 @@ const AdminDoctorManagement = () => {
       loadData();
     } catch (err) {
       showToast(apiErrorMessage(err, 'Could not save the department. Check that the name is not already in use.'), 'error');
+    } finally {
+      setDeptSaving(false);
     }
   };
 
@@ -211,7 +217,9 @@ const AdminDoctorManagement = () => {
 
   const handleSaveDoctor = async (e) => {
     e.preventDefault();
+    if (doctorSaving) return;
     try {
+      setDoctorSaving(true);
       const parsedExp = parseInt(doctorForm.experience_years, 10);
       const parsedFee = parseFloat(doctorForm.consultation_fee);
       const parsedMinutes = parseInt(doctorForm.avg_consult_minutes, 10);
@@ -233,6 +241,8 @@ const AdminDoctorManagement = () => {
       loadData();
     } catch (err) {
       showToast(apiErrorMessage(err, 'Could not save the doctor. Check the username and password.'), 'error');
+    } finally {
+      setDoctorSaving(false);
     }
   };
 
@@ -308,7 +318,9 @@ const AdminDoctorManagement = () => {
         (u) =>
           (u.username || '').toLowerCase().includes(q) ||
           (u.full_name || '').toLowerCase().includes(q) ||
-          (u.role || '').toLowerCase().includes(q)
+          (u.role || '').toLowerCase().includes(q) ||
+          (u.email || '').toLowerCase().includes(q) ||
+          (u.phone || '').toLowerCase().includes(q)
       );
 
   const tabs = [
@@ -584,8 +596,8 @@ const AdminDoctorManagement = () => {
             <button type="button" onClick={() => setShowDeptModal(false)} className="btn btn-secondary">
               Cancel
             </button>
-            <button type="submit" form="dept-form" className="btn btn-primary">
-              {editingDept ? 'Save' : 'Add department'}
+            <button type="submit" form="dept-form" disabled={deptSaving} className="btn btn-primary">
+              {deptSaving ? 'Saving…' : editingDept ? 'Save' : 'Add department'}
             </button>
           </>
         }
@@ -645,8 +657,8 @@ const AdminDoctorManagement = () => {
             <button type="button" onClick={() => setShowDoctorModal(false)} className="btn btn-secondary">
               Cancel
             </button>
-            <button type="submit" form="doctor-form" className="btn btn-primary">
-              {editingDoctor ? 'Save' : 'Add doctor'}
+            <button type="submit" form="doctor-form" disabled={doctorSaving} className="btn btn-primary">
+              {doctorSaving ? 'Saving…' : editingDoctor ? 'Save' : 'Add doctor'}
             </button>
           </>
         }
@@ -842,6 +854,19 @@ const AdminDoctorManagement = () => {
               />
               <p className="field-hint">In rupees</p>
             </div>
+            <div>
+              <label htmlFor="doc-days" className="label">
+                OPD days
+              </label>
+              <input
+                id="doc-days"
+                type="text"
+                placeholder="Mon-Sat"
+                value={doctorForm.available_days}
+                onChange={(e) => setDoctorForm({ ...doctorForm, available_days: e.target.value })}
+                className="input"
+              />
+            </div>
           </div>
 
           <label htmlFor="doc-available" className={CHECK}>
@@ -973,7 +998,7 @@ const AdminDoctorManagement = () => {
               required
               minLength={8}
               autoComplete="new-password"
-              placeholder="At least 8 characters, with a digit"
+              placeholder="8 or more characters"
               value={staffForm.password}
               onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
               className="input"
@@ -989,7 +1014,11 @@ const AdminDoctorManagement = () => {
             ? `Delete ${deleteTarget.item.doctor_name}?`
             : `Delete ${deleteTarget?.item?.name || 'this department'}?`
         }
-        message={deleteTarget?.kind === 'doctor' ? 'This also removes their login.' : ''}
+        message={
+          deleteTarget?.kind === 'doctor'
+            ? 'This also removes their login.'
+            : 'Doctors assigned to this department will remain unassigned.'
+        }
         confirmLabel="Delete"
         danger
         onCancel={() => setDeleteTarget(null)}

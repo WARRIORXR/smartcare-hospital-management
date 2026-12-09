@@ -494,6 +494,11 @@ const AdminDashboard = () => {
                     ))}
                   </tbody>
                 </table>
+                {filteredAuditLogs.length > 40 && (
+                  <p className="border-t border-hairline px-5 py-2.5 text-xs text-muted">
+                    Showing the latest 40 of {filteredAuditLogs.length} matching events.
+                  </p>
+                )}
               </div>
             )}
           </div>

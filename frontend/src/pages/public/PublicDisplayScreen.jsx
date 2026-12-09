@@ -29,6 +29,7 @@ const PublicDisplayScreen = () => {
 
   const [activeDoctorId, setActiveDoctorId] = useState(doctorId || '');
   const [doctors, setDoctors] = useState([]);
+  const [doctorsLoaded, setDoctorsLoaded] = useState(false);
   const [displayData, setDisplayData] = useState(null);
   const [displayError, setDisplayError] = useState(null);
   const [currentTime, setCurrentTime] = useState(() => CLOCK.format(new Date()));
@@ -56,6 +57,8 @@ const PublicDisplayScreen = () => {
         }
       } catch (err) {
         console.error('Failed to load doctors list', err);
+      } finally {
+        setDoctorsLoaded(true);
       }
     };
     fetchDoctors();
@@ -147,7 +150,7 @@ const PublicDisplayScreen = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center gap-4 sm:gap-6">
           <div className="text-right">
             <p className="text-sm text-[var(--color-dark-muted)]">Room</p>
             <p className="text-xl font-medium sm:text-2xl">{room || '—'}</p>
@@ -224,7 +227,14 @@ const PublicDisplayScreen = () => {
         </div>
       )}
 
-      {displayError ? (
+      {doctorsLoaded && !doctorId && doctors.length === 0 ? (
+        <main className="flex flex-1 items-center justify-center p-8">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--color-dark-card)] p-8 text-center">
+            <h2 className="text-xl font-medium">No clinics configured</h2>
+            <p className="mt-2 text-sm text-[var(--color-dark-muted)]">Add an active doctor clinic first to show its waiting-lounge queue display.</p>
+          </div>
+        </main>
+      ) : displayError ? (
         <main className="flex flex-1 items-center justify-center p-8">
           <div className="w-full max-w-md rounded-2xl bg-[var(--color-dark-card)] p-8 text-center">
             <h2 className="text-xl font-medium">This display is unavailable</h2>
@@ -302,7 +312,9 @@ const PublicDisplayScreen = () => {
                           {token.priority && token.priority !== 'normal' ? ` · ${humanize(token.priority)}` : ''}
                         </p>
                       </div>
-                      <p className="font-mono text-base text-[var(--color-dark-muted)]">{token.approx_waiting_time || (idx + 1) * 15} min</p>
+                      <p className="font-mono text-base text-[var(--color-dark-muted)]">
+                        {token.approx_waiting_time ?? (idx + 1) * (doctor?.avg_consult_minutes || 15)} min
+                      </p>
                     </li>
                   ))}
                 </ul>

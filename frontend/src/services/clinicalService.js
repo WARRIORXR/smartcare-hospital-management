@@ -44,6 +44,11 @@ export const clinicalService = {
     return response.data;
   },
 
+  cancelInvoice: async (invoiceId) => {
+    const response = await api.post(`/billing/invoices/${invoiceId}/cancel/`);
+    return response.data;
+  },
+
   downloadInvoicePdf: async (invoiceId, invoiceNumber = 'receipt') => {
     await downloadAuthenticatedFile(`/billing/invoices/${invoiceId}/pdf/`, `${invoiceNumber}_receipt.pdf`);
   },

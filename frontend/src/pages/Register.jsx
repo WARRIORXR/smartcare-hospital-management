@@ -15,6 +15,7 @@ import LanguageSwitcher from '../components/common/LanguageSwitcher';
 import PageTitle from '../components/common/PageTitle';
 import { apiErrorMessage } from '../services/api';
 import { BLOOD_GROUPS } from '../utils/blood';
+import { toDateInput } from '../utils/format';
 
 const Register = () => {
   const { user, isAuthenticated, register, getDashboardPath } = useAuth();
@@ -32,7 +33,6 @@ const Register = () => {
     gender: '',
     blood_group: '',
     date_of_birth: '',
-    address: '',
   });
 
   const [showPassword, setShowPassword] = useState(false);
@@ -278,6 +278,7 @@ const Register = () => {
                     id="reg-dob"
                     type="date"
                     name="date_of_birth"
+                    max={toDateInput()}
                     aria-describedby="reg-medical-hint"
                     value={formData.date_of_birth}
                     onChange={handleChange}

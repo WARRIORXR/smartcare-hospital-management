@@ -30,6 +30,7 @@ const MedicalRecordsPage = () => {
     isAuthenticated && user && ['patient', 'doctor', 'admin'].includes(user.role)
   );
   const isClinician = user?.role === 'doctor' || user?.role === 'admin';
+  const isAdmin = user?.role === 'admin';
 
   const urlPatientId = searchParams.get('patient') || '';
   const urlOpenNew = searchParams.get('new') === '1';
@@ -37,6 +38,7 @@ const MedicalRecordsPage = () => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [downloadingId, setDownloadingId] = useState(null);
   const [filterType, setFilterType] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -50,7 +52,7 @@ const MedicalRecordsPage = () => {
     try {
       setLoading(true);
       setLoadError(false);
-      const recs = await clinicalService.getRecords();
+      const recs = await clinicalService.getRecords(urlPatientId ? { patient: urlPatientId } : {});
       setRecords(recs || []);
     } catch (err) {
       console.error('Failed to load medical records', err);
@@ -58,7 +60,7 @@ const MedicalRecordsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [urlPatientId]);
 
   useEffect(() => {
     if (!isAuthorizedRecords) return undefined;
@@ -77,10 +79,14 @@ const MedicalRecordsPage = () => {
   }
 
   const downloadReport = async (rec) => {
+    if (downloadingId === rec.id) return;
     try {
+      setDownloadingId(rec.id);
       await clinicalService.downloadLabReport(rec.id, rec.attachment_name || `report_${rec.id}.pdf`);
     } catch {
       showToast('Could not download the report.', 'error');
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -111,17 +117,21 @@ const MedicalRecordsPage = () => {
         <div>
           <h1 className="page-title">Medical records</h1>
           <p className="page-desc">
-            {isClinician
+            {isAdmin
               ? 'Visit notes, prescriptions and lab reports. Write a record, then invoice the visit.'
-              : 'Your prescriptions, visit notes and lab reports.'}
+              : isClinician
+                ? 'Visit notes, prescriptions and lab reports for your patients.'
+                : 'Your prescriptions, visit notes and lab reports.'}
           </p>
         </div>
 
         {isClinician && (
           <div className="page-actions">
-            <button type="button" onClick={() => navigate('/billing')} className="btn btn-secondary">
-              Billing
-            </button>
+            {isAdmin && (
+              <button type="button" onClick={() => navigate('/billing')} className="btn btn-secondary">
+                Billing
+              </button>
+            )}
             <button
               type="button"
               onClick={() => navigate(urlPatientId ? `/records/new?patient=${urlPatientId}` : '/records/new')}
@@ -150,7 +160,7 @@ const MedicalRecordsPage = () => {
           ))}
         </div>
 
-        <div className="relative pb-2">
+        <div className="relative">
           <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input
             type="search"
@@ -238,14 +248,15 @@ const MedicalRecordsPage = () => {
                         <button
                           type="button"
                           onClick={() => downloadReport(rec)}
+                          disabled={downloadingId === rec.id}
                           className="btn btn-secondary btn-sm"
                         >
                           <Download size={16} strokeWidth={1.5} />
-                          <span className="max-w-[180px] truncate">{rec.attachment_name || 'Report'}</span>
+                          <span className="max-w-[180px] truncate">{downloadingId === rec.id ? 'Downloading…' : rec.attachment_name || 'Report'}</span>
                         </button>
                       )}
                     </span>
-                    {isClinician && rec.patient && (
+                    {isAdmin && rec.patient && (
                       <button
                         type="button"
                         onClick={() => navigate(`/billing/new?patient=${rec.patient}`)}

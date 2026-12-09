@@ -100,26 +100,50 @@ export function moneyStr(n: number | string | null | undefined): string {
   return Number.isFinite(num) ? num.toFixed(2) : '0.00';
 }
 
-export function parseIntId(raw: string | number | undefined | null): number | null {
-  if (raw === undefined || raw === null || raw === '') return null;
+export function isValidYmd(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function isValidEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value);
+}
+
+export function isUniqueConstraintError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /UNIQUE constraint failed/i.test(msg);
+}
+
+export function parseIntId(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') return null;
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-export function isValidYmd(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
-}
-
 export function parsePositiveInt(raw: unknown): number | null {
-  if (raw === undefined || raw === null || raw === '') return null;
+  if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') return null;
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 ? n : null;
 }
 
 export function parseNonNegMoney(raw: unknown): number | null {
-  if (raw === undefined || raw === null || raw === '') return null;
+  if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') return null;
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? round2(n) : null;
+}
+
+export function parseBooleanFlag(raw: unknown, fallback: boolean): boolean {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return raw !== 0;
+  if (typeof raw === 'string') {
+    const s = raw.trim().toLowerCase();
+    if (['false', '0', 'no', 'off', ''].includes(s)) return false;
+    if (['true', '1', 'yes', 'on'].includes(s)) return true;
+  }
+  return Boolean(raw);
 }
 
 export function isAdminUser(user: AuthUser): boolean {
@@ -127,15 +151,15 @@ export function isAdminUser(user: AuthUser): boolean {
 }
 
 export function isReceptionOrAdmin(user: AuthUser): boolean {
-  return ['admin', 'reception'].includes(user.role) || user.is_superuser;
+  return user.role === 'reception' || isAdminUser(user);
 }
 
 export function isClinicalStaffUser(user: AuthUser): boolean {
-  return ['admin', 'doctor', 'reception'].includes(user.role) || user.is_superuser;
+  return ['doctor', 'reception'].includes(user.role) || isAdminUser(user);
 }
 
 export function isAnyStaffUser(user: AuthUser): boolean {
-  return ['admin', 'doctor', 'reception', 'bloodbank_staff'].includes(user.role) || user.is_superuser;
+  return ['doctor', 'reception', 'bloodbank_staff'].includes(user.role) || isAdminUser(user);
 }
 
 export const DOCTOR_ALLOCATED_PATIENTS_SQL = `(
@@ -167,11 +191,7 @@ export async function isPatientAllocatedToDoctor(
 }
 
 export function getClientIp(c: Context<AppEnv>): string {
-  return (
-    c.req.header('cf-connecting-ip') ||
-    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
-    '127.0.0.1'
-  );
+  return c.req.header('cf-connecting-ip')?.trim() || '127.0.0.1';
 }
 
 export async function recordAuditLog(

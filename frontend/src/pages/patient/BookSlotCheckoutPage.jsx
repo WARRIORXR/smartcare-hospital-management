@@ -69,7 +69,8 @@ const BookSlotCheckoutPage = () => {
   const [appointmentDate, setAppointmentDate] = useState(todayStr);
   const [timeSlot, setTimeSlot] = useState('');
   const [symptoms, setSymptoms] = useState('');
-  const [slotsData, setSlotsData] = useState({ is_on_leave: false, leave_reason: null, slots: [] });
+  const [slotsData, setSlotsData] = useState({ is_available: true, is_on_leave: false, leave_reason: null, slots: [] });
+  const [slotRefreshKey, setSlotRefreshKey] = useState(0);
 
   const [pageLoading, setPageLoading] = useState(true);
   const [slotsLoading, setSlotsLoading] = useState(false);
@@ -86,7 +87,13 @@ const BookSlotCheckoutPage = () => {
         const docs = Array.isArray(list) ? list : list?.results || [];
         setDoctors(docs);
         if (doctorId) {
-          setSelectedDoctorId(String(doctorId));
+          const match = docs.find((d) => String(d.id) === String(doctorId));
+          if (match) {
+            setSelectedDoctorId(String(match.id));
+          } else {
+            setSelectedDoctorId('');
+            setError('Requested doctor was not found. Choose one from the list.');
+          }
         } else if (docs.length > 0) {
           const firstAvail = docs.find((d) => d.is_available) || docs[0];
           setSelectedDoctorId((prev) => prev || String(firstAvail.id));
@@ -103,26 +110,31 @@ const BookSlotCheckoutPage = () => {
 
   useEffect(() => {
     if (!isPatient || !selectedDoctorId || !appointmentDate) return;
+    if (doctors.length > 0 && !doctors.some((d) => String(d.id) === String(selectedDoctorId))) return;
     let active = true;
     const loadSlots = async () => {
       try {
         setSlotsLoading(true);
         const res = await opdService.getDoctorSlots(selectedDoctorId, appointmentDate);
-        if (active) setSlotsData(res || { is_on_leave: false, leave_reason: null, slots: [] });
+        if (active) setSlotsData(res || { is_available: true, is_on_leave: false, leave_reason: null, slots: [] });
       } catch {
-        if (active) setSlotsData({ is_on_leave: false, leave_reason: null, slots: [] });
+        if (active) {
+          setSlotsData({ is_available: true, is_on_leave: false, leave_reason: null, slots: [] });
+          setError('Could not load consultation slots for that date. Please try again.');
+        }
       } finally {
         if (active) setSlotsLoading(false);
       }
     };
     loadSlots();
     return () => { active = false; };
-  }, [isPatient, selectedDoctorId, appointmentDate]);
+  }, [isPatient, selectedDoctorId, appointmentDate, slotRefreshKey, doctors]);
 
   if (authLoading) return <PageLoader />;
   if (!isPatient) return <Navigate to="/dashboard" replace />;
 
   const selectedDoctor = doctors.find((d) => String(d.id) === String(selectedDoctorId));
+  const offDutyToday = Boolean(appointmentDate === todayStr && selectedDoctor && !selectedDoctor.is_available);
   const doctorIsOnLeaveOn = (iso) =>
     (selectedDoctor?.upcoming_leaves || []).some((lv) => iso >= lv.start_date && iso <= lv.end_date);
   const priorityLabel = PRIORITY_OPTIONS.find((p) => p.id === priority)?.label || humanize(priority);
@@ -201,6 +213,8 @@ const BookSlotCheckoutPage = () => {
               onClick={() => {
                 setConfirmedToken(null);
                 setSymptoms('');
+                setTimeSlot('');
+                setSlotRefreshKey((k) => k + 1);
               }}
               className="btn btn-secondary"
             >
@@ -265,6 +279,7 @@ const BookSlotCheckoutPage = () => {
                   {doctors.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.doctor_name}
+                      {!d.is_available ? ' (Off duty today)' : ''}
                       {d.department_name ? ` · ${d.department_name}` : ''}
                       {d.waiting_patients_count ? ` · ${d.waiting_patients_count} waiting` : ''}
                     </option>
@@ -313,7 +328,7 @@ const BookSlotCheckoutPage = () => {
             <section className="card space-y-4 p-5">
               <h2 className="text-sm font-semibold text-ink">Day</h2>
 
-              <div className="grid grid-cols-7 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
                 {sevenDays.map((d) => {
                   const selected = appointmentDate === d.iso;
                   const onLeave = doctorIsOnLeaveOn(d.iso);
@@ -364,6 +379,12 @@ const BookSlotCheckoutPage = () => {
                 />
               </div>
 
+              {offDutyToday && (
+                <p role="alert" className="alert alert-warning">
+                  {selectedDoctor?.doctor_name} is off duty today. Choose a future date above for advance booking.
+                </p>
+              )}
+
               {slotsData.is_on_leave && (
                 <p role="alert" className="alert alert-danger">
                   {selectedDoctor?.doctor_name || 'This doctor'} is on leave on {formatDate(appointmentDate)}
@@ -387,7 +408,7 @@ const BookSlotCheckoutPage = () => {
                     type="button"
                     role="radio"
                     aria-checked={timeSlot === ''}
-                    disabled={slotsData.is_on_leave}
+                    disabled={slotsData.is_on_leave || offDutyToday}
                     onClick={() => setTimeSlot('')}
                     className={`seg ${timeSlot === '' ? 'seg-active' : ''}`}
                   >
@@ -402,7 +423,7 @@ const BookSlotCheckoutPage = () => {
                         type="button"
                         role="radio"
                         aria-checked={chosen}
-                        disabled={full || slotsData.is_on_leave}
+                        disabled={full || slotsData.is_on_leave || offDutyToday}
                         onClick={() => setTimeSlot(slot.time_slot)}
                         title={`${slot.booked_count} of ${slot.capacity} booked`}
                         className={`seg ${chosen ? 'seg-active' : ''} ${full ? 'cursor-not-allowed opacity-45' : ''}`}
@@ -462,7 +483,7 @@ const BookSlotCheckoutPage = () => {
 
             <button
               type="submit"
-              disabled={submitting || !selectedDoctorId || slotsData.is_on_leave}
+              disabled={submitting || !selectedDoctorId || slotsData.is_on_leave || offDutyToday}
               className="btn btn-primary w-full"
             >
               {submitting ? 'Booking…' : timeSlot || appointmentDate > todayStr ? 'Book this slot' : 'Get a token'}

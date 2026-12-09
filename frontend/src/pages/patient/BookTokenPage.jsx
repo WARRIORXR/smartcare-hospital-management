@@ -31,11 +31,24 @@ const BookTokenPage = () => {
   const [selectedDeptId, setSelectedDeptId] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
-  const queueBadge = (count) => {
-    if (count === 0) return { cls: 'badge-success', text: t('btNoWait') };
-    if (count <= 3) return { cls: 'badge-accent', text: t('btWaiting', { n: count }) };
-    return { cls: 'badge-warning', text: t('btBusyWaiting', { n: count }) };
+  const loadDoctors = () => {
+    setLoading(true);
+    setLoadError(false);
+    return Promise.all([
+      hospitalService.getDepartments(false),
+      hospitalService.getDoctors({ available: true }),
+    ])
+      .then(([depts, docs]) => {
+        setDepartments(depts);
+        setDoctors(docs);
+      })
+      .catch((err) => {
+        console.error('Failed to load departments or doctors', err);
+        setLoadError(true);
+      })
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -52,6 +65,7 @@ const BookTokenPage = () => {
         setDoctors(docs);
       } catch (err) {
         console.error('Failed to load departments or doctors', err);
+        if (active) setLoadError(true);
       } finally {
         if (active) setLoading(false);
       }
@@ -63,6 +77,12 @@ const BookTokenPage = () => {
 
   if (authLoading) return <PageLoader />;
   if (!isPatient) return <Navigate to="/dashboard" replace />;
+
+  const queueBadge = (count) => {
+    if (count === 0) return { cls: 'badge-success', text: t('btNoWait') };
+    if (count <= 3) return { cls: 'badge-accent', text: t('btWaiting', { n: count }) };
+    return { cls: 'badge-warning', text: t('btBusyWaiting', { n: count }) };
+  };
 
   const filteredDoctors = doctors.filter((doc) => {
     const matchesDept = selectedDeptId ? doc.department === parseInt(selectedDeptId, 10) : true;
@@ -141,6 +161,13 @@ const BookTokenPage = () => {
 
       {loading ? (
         <PageLoader label={t('docLoading')} />
+      ) : loadError ? (
+        <div role="alert" className="alert alert-danger justify-between">
+          <p>{t('docErrLoad') || 'Could not load doctors. Try again.'}</p>
+          <button type="button" onClick={loadDoctors} className="btn btn-secondary btn-sm">
+            Retry
+          </button>
+        </div>
       ) : filteredDoctors.length === 0 ? (
         <div className="card empty-state">
           <h2 className="text-base font-medium text-ink">{t('docNoMatchTitle')}</h2>

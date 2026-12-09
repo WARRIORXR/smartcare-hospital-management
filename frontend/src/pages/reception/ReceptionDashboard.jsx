@@ -13,6 +13,7 @@ import { useAuth } from '../../context/AuthContext';
 import hospitalService from '../../services/hospitalService';
 import opdService from '../../services/opdService';
 import PageLoader from '../../components/common/PageLoader';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import { usePolling } from '../../hooks/usePolling';
 import { humanize } from '../../utils/format';
 import { apiErrorMessage } from '../../services/api';
@@ -35,7 +36,9 @@ const ReceptionDashboard = () => {
   const [doctors, setDoctors] = useState([]);
   const [tokens, setTokens] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
   const [msg, setMsg] = useState({ type: '', text: '' });
   const submittingRef = useRef(false);
 
@@ -57,8 +60,10 @@ const ReceptionDashboard = () => {
       setPatients(pats || []);
       setDoctors(docs || []);
       setTokens(toks || []);
+      setLoadError(false);
     } catch (err) {
       console.error('Reception load error', err);
+      if (!silent) setLoadError(true);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -104,6 +109,19 @@ const ReceptionDashboard = () => {
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
+    }
+  };
+
+  const handleCancelToken = async () => {
+    const target = cancelTarget;
+    setCancelTarget(null);
+    if (!target) return;
+    try {
+      await opdService.cancelToken(target.id);
+      setMsg({ type: 'success', text: `Token ${target.token_code} cancelled.` });
+      await loadData(true);
+    } catch (err) {
+      setMsg({ type: 'error', text: apiErrorMessage(err, 'Could not cancel the token.') });
     }
   };
 
@@ -224,7 +242,14 @@ const ReceptionDashboard = () => {
             <span className="text-xs text-faint">{tokens.length} tokens · refreshes every 5 seconds</span>
           </div>
 
-          {loading ? (
+          {loadError ? (
+            <div role="alert" className="alert alert-danger m-4 justify-between">
+              <p>Could not load today&apos;s tokens.</p>
+              <button type="button" onClick={() => loadData(false)} className="btn btn-secondary btn-sm">
+                Retry
+              </button>
+            </div>
+          ) : loading ? (
             <PageLoader label="Loading today's tokens" />
           ) : tokens.length === 0 ? (
             <div className="empty-state">
@@ -262,13 +287,24 @@ const ReceptionDashboard = () => {
                           <span className={`badge ${statusBadge}`}>{humanize(tok.status)}</span>
                         </td>
                         <td className="td text-right">
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/billing?patient=${tok.patient}&token=${tok.id}&new=1`)}
-                            className="cursor-pointer text-sub font-medium text-cobalt hover:underline"
-                          >
-                            Invoice
-                          </button>
+                          <div className="flex justify-end gap-3">
+                            {tok.status === 'waiting' && (
+                              <button
+                                type="button"
+                                onClick={() => setCancelTarget(tok)}
+                                className="cursor-pointer text-sub font-medium text-danger hover:underline"
+                              >
+                                Cancel
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/billing?patient=${tok.patient}&token=${tok.id}&new=1`)}
+                              className="cursor-pointer text-sub font-medium text-cobalt hover:underline"
+                            >
+                              Invoice
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -279,6 +315,16 @@ const ReceptionDashboard = () => {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel walk-in token?"
+        message={cancelTarget ? `Cancel ${cancelTarget.token_code} for ${cancelTarget.patient_name}?` : ''}
+        confirmLabel="Cancel token"
+        danger
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={handleCancelToken}
+      />
     </div>
   );
 };

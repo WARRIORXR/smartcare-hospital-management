@@ -49,7 +49,7 @@ const TokenTicket = ({
           </div>
           {qrValue ? (
             <div className="shrink-0 rounded-md bg-white p-1 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
-              <QRCodeSVG value={qrValue} size={64} />
+              <QRCodeSVG value={qrValue} size={64} aria-hidden="true" />
             </div>
           ) : null}
         </div>

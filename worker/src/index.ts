@@ -10,17 +10,16 @@ import type { AppEnv } from './utils';
 
 const app = new Hono<AppEnv>({ strict: false });
 
+const ALLOWED_PREVIEW_ORIGIN_RE = /^https:\/\/([a-z0-9-]+\.)?smartcare-hospital-tyr\.pages\.dev$/;
+const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
 app.use(
   '/api/*',
   cors({
-    origin: (origin) => {
-      if (!origin) return '*';
-      if (
-        origin.startsWith('http://localhost:') ||
-        origin.startsWith('http://127.0.0.1:') ||
-        origin.endsWith('.workers.dev') ||
-        origin.endsWith('.pages.dev')
-      ) {
+    origin: (origin, c) => {
+      if (!origin) return '';
+      const requestOrigin = new URL(c.req.url).origin;
+      if (origin === requestOrigin || LOCAL_ORIGIN_RE.test(origin) || ALLOWED_PREVIEW_ORIGIN_RE.test(origin)) {
         return origin;
       }
       return '';

@@ -13,12 +13,14 @@ import clinicalService from '../../services/clinicalService';
 import { useToast } from '../../context/ToastContext';
 import { apiErrorMessage } from '../../services/api';
 import PageLoader from '../../components/common/PageLoader';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import { formatDateTime, formatMoney, humanize } from '../../utils/format';
 
 const METHODS = [
   { id: 'upi', label: 'UPI' },
   { id: 'card', label: 'Card' },
   { id: 'cash', label: 'Cash' },
+  { id: 'insurance', label: 'Insurance' },
 ];
 
 const methodLabel = (id) => METHODS.find((m) => m.id === id)?.label || humanize(id);
@@ -42,6 +44,9 @@ const BillingPage = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [payingId, setPayingId] = useState(null);
+  const [downloadingId, setDownloadingId] = useState(null);
+  const [payTarget, setPayTarget] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'unpaid' | 'paid'
   const [paymentMethod, setPaymentMethod] = useState('upi');
   const [expandedId, setExpandedId] = useState(null);
@@ -88,7 +93,7 @@ const BillingPage = () => {
   }
 
   const handlePay = async (inv) => {
-    if (actionRef.current) return;
+    if (!inv || actionRef.current) return;
     actionRef.current = true;
     setPayingId(inv.id);
     try {
@@ -108,16 +113,36 @@ const BillingPage = () => {
     }
   };
 
-  const handleDownload = async (inv) => {
+  const handleCancelInvoice = async (inv) => {
+    if (!inv || actionRef.current) return;
+    actionRef.current = true;
+    setPayingId(inv.id);
     try {
+      await clinicalService.cancelInvoice(inv.id);
+      showToast(`${inv.invoice_number} cancelled.`, 'success');
+      await loadData();
+    } catch (err) {
+      showToast(apiErrorMessage(err, 'Could not cancel the invoice.'), 'error');
+    } finally {
+      setPayingId(null);
+      actionRef.current = false;
+    }
+  };
+
+  const handleDownload = async (inv) => {
+    if (downloadingId === inv.id) return;
+    try {
+      setDownloadingId(inv.id);
       await clinicalService.downloadInvoicePdf(inv.id, inv.invoice_number);
     } catch (err) {
       showToast(apiErrorMessage(err, 'Could not download the receipt.'), 'error');
+    } finally {
+      setDownloadingId(null);
     }
   };
 
   const paidInvoices = invoices.filter((i) => i.status === 'paid');
-  const unpaidInvoices = invoices.filter((i) => i.status !== 'paid');
+  const unpaidInvoices = invoices.filter((i) => i.status === 'unpaid');
   const unpaidTotal = unpaidInvoices.reduce((s, i) => s + Number(i.total_amount || 0), 0);
   const filteredInvoices = statusFilter === 'paid' ? paidInvoices : statusFilter === 'unpaid' ? unpaidInvoices : invoices;
 
@@ -238,6 +263,7 @@ const BillingPage = () => {
                 {filteredInvoices.map((inv) => {
                   const items = inv.items || [];
                   const paid = inv.status === 'paid';
+                  const unpaid = inv.status === 'unpaid';
                   const open = expandedId === inv.id;
                   return (
                     <React.Fragment key={inv.id}>
@@ -272,7 +298,7 @@ const BillingPage = () => {
                         <td className="td text-right font-medium text-ink">{formatMoney(inv.total_amount)}</td>
 
                         <td className="td">
-                          <span className={`badge ${paid ? 'badge-success' : 'badge-warning'}`}>{humanize(inv.status)}</span>
+                          <span className={`badge ${paid ? 'badge-success' : unpaid ? 'badge-warning' : 'badge-neutral'}`}>{humanize(inv.status)}</span>
                           {paid && inv.payment_method && (
                             <p className="mt-0.5 text-xs text-muted">by {methodLabel(inv.payment_method)}</p>
                           )}
@@ -280,19 +306,34 @@ const BillingPage = () => {
 
                         <td className="td text-right">
                           <div className="flex justify-end gap-2">
-                            {!paid && (
+                            {unpaid && (
                               <button
                                 type="button"
-                                onClick={() => handlePay(inv)}
+                                onClick={() => setPayTarget(inv)}
                                 disabled={payingId === inv.id}
                                 className="btn btn-primary btn-sm"
                               >
                                 {payingId === inv.id ? 'Saving…' : isStaff ? 'Mark as paid' : 'Pay now'}
                               </button>
                             )}
-                            <button type="button" onClick={() => handleDownload(inv)} className="btn btn-secondary btn-sm">
+                            {isStaff && unpaid && (
+                              <button
+                                type="button"
+                                onClick={() => setCancelTarget(inv)}
+                                disabled={payingId === inv.id}
+                                className="btn btn-danger-quiet btn-sm"
+                              >
+                                Cancel
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDownload(inv)}
+                              disabled={downloadingId === inv.id}
+                              className="btn btn-secondary btn-sm"
+                            >
                               <Download size={16} strokeWidth={1.5} />
-                              Receipt
+                              {downloadingId === inv.id ? 'Downloading…' : 'Receipt'}
                             </button>
                           </div>
                         </td>
@@ -332,6 +373,36 @@ const BillingPage = () => {
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(payTarget)}
+        title={isStaff ? `Mark ${payTarget?.invoice_number || ''} as paid?` : `Pay ${payTarget?.invoice_number || ''}?`}
+        message={
+          payTarget
+            ? `${formatMoney(payTarget.total_amount)} via ${methodLabel(paymentMethod)}.`
+            : ''
+        }
+        confirmLabel={isStaff ? 'Confirm payment' : 'Pay now'}
+        onCancel={() => setPayTarget(null)}
+        onConfirm={() => {
+          const target = payTarget;
+          setPayTarget(null);
+          handlePay(target);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title={`Cancel ${cancelTarget?.invoice_number || ''}?`}
+        message="Cancelled invoices cannot be paid later."
+        confirmLabel="Cancel invoice"
+        danger
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={() => {
+          const target = cancelTarget;
+          setCancelTarget(null);
+          handleCancelInvoice(target);
+        }}
+      />
     </div>
   );
 };

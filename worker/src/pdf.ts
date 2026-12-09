@@ -10,7 +10,8 @@ function pdfSafe(text: unknown): string {
 }
 
 function drawTable(
-  page: PDFPage,
+  doc: PDFDocument,
+  startPage: PDFPage,
   font: PDFFont,
   boldFont: PDFFont,
   startY: number,
@@ -18,22 +19,19 @@ function drawTable(
   rows: string[][],
   headerBg: ReturnType<typeof rgb>,
   highlightLastRow = false
-): number {
+): { page: PDFPage; y: number } {
+  let page = startPage;
   let y = startY;
   const rowHeight = 22;
   const startX = 40;
   const totalWidth = colWidths.reduce((a, b) => a + b, 0);
 
-  for (let r = 0; r < rows.length; r++) {
-    const row = rows[r];
-    const isHeader = r === 0;
-    const isLast = highlightLastRow && r === rows.length - 1;
-
+  const drawRow = (row: string[], isHeader: boolean, isLast: boolean, parity: number) => {
     if (isHeader) {
       page.drawRectangle({ x: startX, y: y - rowHeight + 6, width: totalWidth, height: rowHeight, color: headerBg });
     } else if (isLast) {
       page.drawRectangle({ x: startX, y: y - rowHeight + 6, width: totalWidth, height: rowHeight, color: rgb(0.94, 0.96, 1) });
-    } else if (r % 2 === 0) {
+    } else if (parity % 2 === 0) {
       page.drawRectangle({ x: startX, y: y - rowHeight + 6, width: totalWidth, height: rowHeight, color: rgb(0.97, 0.98, 0.99) });
     }
 
@@ -48,7 +46,7 @@ function drawTable(
 
     let x = startX;
     for (let cIdx = 0; cIdx < colWidths.length; cIdx++) {
-      const cell = pdfSafe(row[cIdx] ?? '').slice(0, Math.max(4, Math.floor(colWidths[cIdx] / 5.2)));
+      const cell = pdfSafe(row[cIdx] ?? '').slice(0, Math.max(4, Math.floor((colWidths[cIdx] - 8) / 4.8)));
       page.drawText(cell, {
         x: x + 5,
         y: y - 10,
@@ -59,9 +57,20 @@ function drawTable(
       x += colWidths[cIdx];
     }
     y -= rowHeight;
+  };
+
+  for (let r = 0; r < rows.length; r++) {
+    if (r > 0 && y < 65) {
+      page = doc.addPage([595.28, 841.89]);
+      y = 790;
+      drawRow(rows[0], true, false, 0);
+    }
+    const isHeader = r === 0;
+    const isLast = highlightLastRow && r === rows.length - 1;
+    drawRow(rows[r], isHeader, isLast, r);
   }
 
-  return y;
+  return { page, y };
 }
 
 interface InvoicePdfInput {
@@ -91,7 +100,7 @@ interface InvoicePdfInput {
 
 export async function buildInvoicePdfBytes(inv: InvoicePdfInput): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  const page = doc.addPage([595.28, 841.89]);
+  let page = doc.addPage([595.28, 841.89]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
 
@@ -133,8 +142,13 @@ export async function buildInvoicePdfBytes(inv: InvoicePdfInput): Promise<Uint8A
   if (inv.discount_amount > 0) rows.push(['', '', '', '', 'Discount', `- INR ${moneyStr(inv.discount_amount)}`]);
   rows.push(['', '', '', '', 'TOTAL DUE / PAID', `INR ${moneyStr(inv.total_amount)}`]);
 
-  y = drawTable(page, font, bold, y, [26, 200, 95, 34, 80, 80], rows, rgb(0.06, 0.09, 0.16), true);
-  y -= 22;
+  const tableRes = drawTable(doc, page, font, bold, y, [24, 184, 86, 30, 108, 83], rows, rgb(0.06, 0.09, 0.16), true);
+  page = tableRes.page;
+  y = tableRes.y - 22;
+  if (y < 70) {
+    page = doc.addPage([595.28, 841.89]);
+    y = 780;
+  }
 
   if (inv.status === 'paid') {
     const paidDate = inv.paid_at ? formatDisplayDate(inv.paid_at) : formatDisplayDate(inv.created_at);
@@ -200,7 +214,7 @@ export interface AnalyticsReportPayload {
 
 export async function buildAnalyticsPdfBytes(data: AnalyticsReportPayload): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  const page = doc.addPage([595.28, 841.89]);
+  let page = doc.addPage([595.28, 841.89]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
 
@@ -226,9 +240,13 @@ export async function buildAnalyticsPdfBytes(data: AnalyticsReportPayload): Prom
     ['Blood Bank', 'Critical Alerts (<3 units)', kpis.blood_stock_low_alerts.critical_groups.join(', ') || 'None'],
     ['Directory', 'Doctors / Patients', `${kpis.total_doctors} Doctors / ${kpis.total_patients} Patients`],
   ];
-  y = drawTable(page, font, bold, y, [115, 200, 200], kpiRows, rgb(0.12, 0.23, 0.54));
+  ({ page, y } = drawTable(doc, page, font, bold, y, [115, 200, 200], kpiRows, rgb(0.12, 0.23, 0.54)));
 
   y -= 24;
+  if (y < 100) {
+    page = doc.addPage([595.28, 841.89]);
+    y = 790;
+  }
   page.drawText('2. Ward Capacity Breakdown', { x: 40, y, size: 12, font: bold, color: rgb(0.06, 0.09, 0.16) });
   y -= 16;
   const wardRows: string[][] = [['Ward Name', 'Occupied', 'Available', 'Occupancy %']];
@@ -241,10 +259,14 @@ export async function buildAnalyticsPdfBytes(data: AnalyticsReportPayload): Prom
     ]);
   }
   if (wardRows.length > 1) {
-    y = drawTable(page, font, bold, y, [215, 100, 100, 100], wardRows, rgb(0.43, 0.16, 0.85));
+    ({ page, y } = drawTable(doc, page, font, bold, y, [215, 100, 100, 100], wardRows, rgb(0.43, 0.16, 0.85)));
   }
 
   y -= 24;
+  if (y < 120) {
+    page = doc.addPage([595.28, 841.89]);
+    y = 790;
+  }
   page.drawText('3. Blood Bank Inventory Snapshot', { x: 40, y, size: 12, font: bold, color: rgb(0.06, 0.09, 0.16) });
   y -= 16;
   const bloodRows: string[][] = [['Blood Group', 'Units Available', 'Status']];
@@ -252,14 +274,15 @@ export async function buildAnalyticsPdfBytes(data: AnalyticsReportPayload): Prom
     const units = charts.blood_stock_levels.data[i];
     bloodRows.push([charts.blood_stock_levels.labels[i], String(units), units < 3 ? 'CRITICAL LOW (<3)' : 'Adequate']);
   }
-  drawTable(page, font, bold, y, [150, 150, 215], bloodRows, rgb(0.75, 0.07, 0.24));
+  drawTable(doc, page, font, bold, y, [150, 150, 215], bloodRows, rgb(0.75, 0.07, 0.24));
 
   return doc.save();
 }
 
 function csvCell(val: unknown): string {
   const s = String(val ?? '');
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export function buildAnalyticsCsv(data: AnalyticsReportPayload): string {

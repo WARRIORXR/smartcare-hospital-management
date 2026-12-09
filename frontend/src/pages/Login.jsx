@@ -122,6 +122,8 @@ const Login = () => {
       const status = err?.response?.status;
       if (status === 429) {
         setError(t('authErrTooMany'));
+      } else if (status === 401) {
+        setError(t('authErrWrongCredentials'));
       } else {
         setError(
           err.response?.data?.detail ||

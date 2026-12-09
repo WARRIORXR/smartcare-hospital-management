@@ -48,7 +48,10 @@ const TYPE_FILTERS = [
   { id: 'all', label: 'All wards' },
   { id: 'general', label: 'General' },
   { id: 'icu', label: 'ICU' },
+  { id: 'semi', label: 'Semi-private' },
   { id: 'private', label: 'Private' },
+  { id: 'pediatric', label: 'Paediatric' },
+  { id: 'maternity', label: 'Maternity' },
   { id: 'emergency', label: 'Emergency' },
 ];
 
@@ -116,6 +119,7 @@ const BedManagementDashboard = () => {
   const [discharging, setDischarging] = useState(false);
 
   // Cross-Module Modals (Admit, Blood Request, Journey)
+  const [admitting, setAdmitting] = useState(false);
   const [showAdmitModal, setShowAdmitModal] = useState(false);
   const [opdWaitingTokens, setOpdWaitingTokens] = useState([]);
   const [registeredPatients, setRegisteredPatients] = useState([]);
@@ -206,8 +210,7 @@ const BedManagementDashboard = () => {
     try {
       await bedService.updateBedStatus(bedId, newStatus);
       showToast(`Bed ${bedNumber} is now ${statusOf(newStatus).label.toLowerCase()}.`, 'success');
-      // Refresh overview silently
-      fetchOverview(true);
+      fetchOverview();
       setSelectedBedForAction(null);
     } catch (err) {
       console.error('Failed to update bed status:', err);
@@ -224,7 +227,7 @@ const BedManagementDashboard = () => {
     try {
       await bedService.deleteBed(bedId);
       showToast(`Bed ${bedNumber} removed.`, 'success');
-      fetchOverview(true);
+      fetchOverview();
       setSelectedBedForAction(null);
     } catch (err) {
       console.error('Failed to delete bed:', err);
@@ -263,7 +266,7 @@ const BedManagementDashboard = () => {
       await bedService.dischargePatient(dischargeTarget.admissionId, dischargeNotes.trim());
       showToast(`${dischargeTarget.patientName} is discharged.`, 'success');
       setDischargeTarget(null);
-      fetchOverview(true);
+      fetchOverview();
     } catch (err) {
       console.error('Failed to discharge patient:', err);
       showToast(apiErrorMessage(err, 'Could not discharge the patient.'), 'error');
@@ -306,24 +309,34 @@ const BedManagementDashboard = () => {
   const handleAutoAdmitSubmit = async (e) => {
     e.preventDefault();
     if (actionRef.current) return;
+    if (!admitForm.patient_id) {
+      showToast('Choose a patient first.', 'error');
+      return;
+    }
+    if (!admitForm.diagnosis.trim()) {
+      showToast('Enter the reason for admission.', 'error');
+      return;
+    }
     actionRef.current = true;
     try {
+      setAdmitting(true);
       const payload = {
         patient_id: Number(admitForm.patient_id),
         token_id: admitForm.patient_source === 'opd' && admitForm.token_id ? Number(admitForm.token_id) : null,
         ward_type: admitForm.ward_type,
-        diagnosis: admitForm.diagnosis,
+        diagnosis: admitForm.diagnosis.trim(),
         attending_doctor_id: admitForm.attending_doctor_id ? Number(admitForm.attending_doctor_id) : null,
       };
 
       const res = await bedService.autoAdmitPatient(payload);
       showToast(res.message || 'Patient admitted.', 'success');
       setShowAdmitModal(false);
-      fetchOverview(true);
+      fetchOverview();
     } catch (err) {
       console.error('Admit failed', err);
       showToast(apiErrorMessage(err, 'Could not admit the patient.'), 'error');
     } finally {
+      setAdmitting(false);
       actionRef.current = false;
     }
   };
@@ -362,7 +375,7 @@ const BedManagementDashboard = () => {
       showToast(`Ward "${wardForm.name.trim()}" added.`, 'success');
       setShowAddWardModal(false);
       setWardForm({ name: '', ward_type: 'general', floor_number: 1, total_beds: 10 });
-      fetchOverview(true);
+      fetchOverview();
     } catch (err) {
       console.error('Failed to create ward:', err);
       showToast(apiErrorMessage(err, 'Could not add the ward.'), 'error');
@@ -422,12 +435,14 @@ const BedManagementDashboard = () => {
         batch_start: 101,
         batch_count: 5,
       });
-      fetchOverview(true);
+      fetchOverview();
     } catch (err) {
       console.error('Failed to create bed:', err);
       showToast(apiErrorMessage(err, 'Could not add the bed.'), 'error');
     }
   };
+
+  const hasFilters = selectedType !== 'all' || selectedStatus !== 'all' || searchQuery.trim() !== '';
 
   // Filtered Wards & Beds
   const filteredWards = wards
@@ -451,10 +466,10 @@ const BedManagementDashboard = () => {
         beds = beds.filter((b) => b.bed_number.toLowerCase().includes(q) || ward.name.toLowerCase().includes(q));
       }
       return { ...ward, filteredBeds: beds };
-    });
+    })
+    .filter((ward) => ward.filteredBeds.length > 0 || !hasFilters);
 
   const bed = selectedBedForAction;
-  const hasFilters = selectedType !== 'all' || selectedStatus !== 'all' || searchQuery.trim() !== '';
 
   return (
     <div className="page space-y-6 py-8">
@@ -1053,11 +1068,13 @@ const BedManagementDashboard = () => {
               onChange={(e) => setBedForm({ ...bedForm, status: e.target.value })}
               className="input"
             >
-              {Object.entries(STATUS).map(([id, s]) => (
-                <option key={id} value={id}>
-                  {s.label}
-                </option>
-              ))}
+              {Object.entries(STATUS)
+                .filter(([id]) => id !== 'occupied')
+                .map(([id, s]) => (
+                  <option key={id} value={id}>
+                    {s.label}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -1083,14 +1100,18 @@ const BedManagementDashboard = () => {
       {/* ── Modal: Bed status and actions ── */}
       <Modal
         open={Boolean(bed)}
-        onClose={() => setSelectedBedForAction(null)}
+        onClose={() => {
+          if (!bedDeleteTarget) setSelectedBedForAction(null);
+        }}
         title={`Bed ${bed?.bed_number || ''}`}
         subtitle={bed?.ward_name || ''}
         footer={
           <>
-            <button type="button" onClick={() => setBedDeleteTarget(bed)} className="btn btn-danger-quiet btn-sm mr-auto">
-              Delete bed
-            </button>
+            {bed?.status !== 'occupied' && (
+              <button type="button" onClick={() => setBedDeleteTarget(bed)} className="btn btn-danger-quiet btn-sm mr-auto">
+                Delete bed
+              </button>
+            )}
             <button type="button" onClick={() => setSelectedBedForAction(null)} className="btn btn-secondary">
               Close
             </button>
@@ -1102,14 +1123,16 @@ const BedManagementDashboard = () => {
             <div role="radiogroup" aria-label="Bed status" className="overflow-hidden rounded-lg ring-1 ring-hairline">
               {Object.entries(STATUS).map(([id, s]) => {
                 const current = bed.status === id;
+                const locked = (bed.status === 'occupied' && id !== 'occupied') || (bed.status !== 'occupied' && id === 'occupied');
                 return (
                   <button
                     key={id}
                     type="button"
                     role="radio"
                     aria-checked={current}
+                    disabled={locked}
                     onClick={() => handleStatusChange(bed.id, id, bed.bed_number)}
-                    className={`flex w-full cursor-pointer items-center justify-between border-b border-hairline px-3 py-2.5 text-left text-sm last:border-b-0 ${
+                    className={`flex w-full cursor-pointer items-center justify-between border-b border-hairline px-3 py-2.5 text-left text-sm last:border-b-0 disabled:cursor-not-allowed disabled:opacity-45 ${
                       current ? 'bg-cobalt-tint text-cobalt' : 'bg-card text-ink hover:bg-raised'
                     }`}
                   >
@@ -1241,8 +1264,8 @@ const BedManagementDashboard = () => {
             <button type="button" onClick={() => setShowAdmitModal(false)} className="btn btn-secondary">
               Cancel
             </button>
-            <button type="submit" form="admit-form" className="btn btn-primary">
-              Admit
+            <button type="submit" form="admit-form" disabled={admitting} className="btn btn-primary">
+              {admitting ? 'Admitting…' : 'Admit'}
             </button>
           </>
         }
@@ -1351,10 +1374,11 @@ const BedManagementDashboard = () => {
               onChange={(e) => setAdmitForm({ ...admitForm, ward_type: e.target.value })}
               className="input"
             >
-              <option value="general">General ward</option>
-              <option value="icu">Intensive care (ICU)</option>
-              <option value="private">Private room</option>
-              <option value="emergency">Emergency ward</option>
+              {Object.entries(WARD_TYPE_LABELS).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -1390,6 +1414,7 @@ const BedManagementDashboard = () => {
             <textarea
               id="admit-reason"
               rows={3}
+              required
               value={admitForm.diagnosis}
               onChange={(e) => setAdmitForm({ ...admitForm, diagnosis: e.target.value })}
               placeholder="What the patient is being kept in for"

@@ -32,7 +32,7 @@ const PatientJourneyPage = () => {
   const isStaff = Boolean(user && user.role !== 'patient');
 
   const [patients, setPatients] = useState([]);
-  const [selectedPatientId, setSelectedPatientId] = useState(urlPatientId || '');
+  const [selectedPatientId, setSelectedPatientId] = useState(isStaff ? urlPatientId || '' : '');
   const [journey, setJourney] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -67,10 +67,10 @@ const PatientJourneyPage = () => {
         try {
           const profData = await authService.getProfile();
           if (!active) return;
-          const pid = profData?.profile?.id || user?.patient_id_pk || user?.id;
+          const pid = profData?.profile?.id || user?.patient_profile_id || 'me';
           setSelectedPatientId(String(pid));
         } catch {
-          if (active) setSelectedPatientId(String(user?.patient_id_pk || user?.id));
+          if (active) setSelectedPatientId(String(user?.patient_profile_id || 'me'));
         }
       }
     };
@@ -132,15 +132,20 @@ const PatientJourneyPage = () => {
 
   const pat = journey?.patient;
   const sum = journey?.journey_summary;
+  const restricted = journey?.restricted_modules || {};
   const counts = [
     ['OPD visits', sum?.total_opd_visits ?? journey?.module_1_opd?.length ?? 0],
-    ['Medical records', sum?.total_medical_records ?? journey?.module_4_records?.length ?? 0],
+    ...(!restricted.records
+      ? [['Medical records', sum?.total_medical_records ?? journey?.module_4_records?.length ?? 0]]
+      : []),
     ['Blood requests', sum?.total_blood_requests ?? journey?.module_3_bloodbank?.length ?? 0],
-    ['Invoices', sum?.total_invoices ?? journey?.module_5_billing?.length ?? 0],
+    ...(!restricted.billing
+      ? [['Invoices', sum?.total_invoices ?? journey?.module_5_billing?.length ?? 0]]
+      : []),
   ];
   const about = [
     pat?.patient_code || `PAT-${pat?.id}`,
-    GENDERS[pat?.gender],
+    GENDERS[pat?.gender] || null,
     pat?.blood_group ? `${pat.blood_group} blood group` : null,
   ].filter(Boolean);
   const nextAction =
@@ -164,8 +169,14 @@ const PatientJourneyPage = () => {
               aria-label="Patient"
               value={selectedPatientId}
               onChange={(e) => {
-                setSelectedPatientId(e.target.value);
-                navigate(`/patient/journey/${e.target.value}`, { replace: true });
+                const val = e.target.value;
+                setSelectedPatientId(val);
+                if (!val) {
+                  setJourney(null);
+                  setError('');
+                  setLoading(false);
+                }
+                navigate(val ? `/patient/journey/${val}` : '/patient/journey', { replace: true });
               }}
               className="input w-64"
             >

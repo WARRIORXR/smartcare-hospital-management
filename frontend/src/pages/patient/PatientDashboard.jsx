@@ -15,7 +15,7 @@ import opdService from '../../services/opdService';
 import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
 import TokenTicket from '../../components/common/TokenTicket';
-import { formatTime, GENDER_LABELS, tokenQrValue } from '../../utils/format';
+import { formatDate, formatTime, GENDER_LABELS, toDateInput, tokenQrValue } from '../../utils/format';
 
 const TOKEN_STATUS = { waiting: 'Waiting', called: 'Called', in_progress: 'In consultation' };
 const PRIORITY_BADGE = { emergency: ['Emergency', 'badge-danger'], senior_citizen: ['Senior citizen', 'badge-warning'] };
@@ -37,21 +37,27 @@ const PatientDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [notifications, setNotifications] = useState([]);
   const [notifLoading, setNotifLoading] = useState(false);
+  const [liveError, setLiveError] = useState(false);
 
   const loadLivePatientState = useCallback(async () => {
     try {
       const [notifData, tokensData] = await Promise.all([
-        opdService.getNotifications(),
-        opdService.getMyTokens().catch(() => []),
+        opdService.getNotifications({ channel: 'in_app' }),
+        opdService.getMyTokens(),
       ]);
       const notifList = Array.isArray(notifData) ? notifData : notifData?.results || [];
       setNotifications(notifList);
 
       const tokenList = Array.isArray(tokensData) ? tokensData : tokensData?.results || [];
-      const live = tokenList.find((tk) => ['waiting', 'called', 'in_progress'].includes(tk.status));
-      setActiveToken(live || null);
+      const activeList = tokenList.filter((tk) => ['waiting', 'called', 'in_progress'].includes(tk.status));
+      const todayStr = toDateInput();
+      const todayLive = activeList.find((tk) => tk.appointment_date === todayStr);
+      const upcomingSorted = [...activeList].sort((a, b) => String(a.appointment_date || '').localeCompare(String(b.appointment_date || '')));
+      setActiveToken(todayLive || upcomingSorted[0] || null);
+      setLiveError(false);
     } catch (err) {
       console.error('Could not fetch live patient updates', err);
+      setLiveError(true);
     }
   }, []);
 
@@ -64,10 +70,9 @@ const PatientDashboard = () => {
         setProfile(data.profile);
       } catch (err) {
         console.error('Could not fetch patient profile', err);
-      } finally {
-        setLoading(false);
       }
       await loadLivePatientState();
+      setLoading(false);
     };
 
     fetchInitial();
@@ -122,6 +127,7 @@ const PatientDashboard = () => {
   ];
 
   const called = activeToken && (activeToken.status === 'called' || activeToken.status === 'in_progress');
+  const isFutureToken = Boolean(activeToken?.appointment_date && activeToken.appointment_date > toDateInput());
   const ahead = Number(activeToken?.tokens_ahead ?? 0);
   const statusKey =
     activeToken?.status === 'called'
@@ -168,7 +174,14 @@ const PatientDashboard = () => {
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-6">
           {loading ? (
-            <PageLoader label="Loading your token" />
+            <PageLoader label={t('passesLoading')} />
+          ) : liveError && !activeToken ? (
+            <div role="alert" className="alert alert-danger justify-between">
+              <p>{t('passesErrLoadTokens')}</p>
+              <button type="button" onClick={loadLivePatientState} className="btn btn-secondary btn-sm">
+                Retry
+              </button>
+            </div>
           ) : activeToken ? (
             <section>
               <h2 className="text-sm font-medium text-ink">{t('portalCurrentToken')}</h2>
@@ -176,7 +189,7 @@ const PatientDashboard = () => {
                 className="mt-3 w-full max-w-[460px]"
                 tokenCode={activeToken.token_code}
                 doctorName={activeToken.doctor_name}
-                department={activeToken.department_name || 'Outpatient department'}
+                department={activeToken.department_name || 'OPD'}
                 roomNumber={activeToken.room_number}
                 notchColor="var(--color-page)"
                 badge={
@@ -187,17 +200,23 @@ const PatientDashboard = () => {
                 }
                 qrValue={tokenQrValue(activeToken, patientCode)}
                 facts={[
+                  isFutureToken
+                    ? { label: t('portalFieldDate'), value: formatDate(activeToken.appointment_date) }
+                    : {
+                        label: t('queuePosition'),
+                        value: called
+                          ? t('portalPositionBeingCalled')
+                          : ahead === 0
+                            ? t('portalPositionYouAreNext')
+                            : t('portalPositionAhead', { n: ahead }),
+                      },
                   {
-                    label: t('queuePosition'),
-                    value: called
-                      ? t('portalPositionBeingCalled')
-                      : ahead === 0
-                        ? t('portalPositionYouAreNext')
-                        : t('portalPositionAhead', { n: ahead }),
-                  },
-                  {
-                    label: t('estimatedWait'),
-                    value: called ? t('portalEstWaitNow') : t('portalEstWaitMins', { n: activeToken.estimated_wait_minutes ?? ahead * 10 }),
+                    label: isFutureToken ? t('passesFieldVisitType') : t('estimatedWait'),
+                    value: isFutureToken
+                      ? activeToken.time_slot || t('passesTypeAdvance')
+                      : called
+                        ? t('portalEstWaitNow')
+                        : t('portalEstWaitMins', { n: activeToken.estimated_wait_minutes ?? ahead * 10 }),
                   },
                   {
                     label: t('priorityLabel'),

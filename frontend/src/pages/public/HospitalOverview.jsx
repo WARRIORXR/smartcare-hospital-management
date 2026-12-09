@@ -118,11 +118,16 @@ const HospitalOverview = () => {
   const { lang, t } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
 
-  // Signed-in visitors go straight to the page (or public routes open directly);
+  // Signed-in visitors go to destinations their role can access (or their own dashboard);
   // unauthenticated visitors heading to protected destinations go to sign-in first.
   const targetFor = (path, role, isPublic = false) => {
     if (isPublic) return path;
-    if (isAuthenticated && user) return path;
+    if (isAuthenticated && user) {
+      if (!role || user.role === role || user.role === 'admin' || (path === '/records' && ['doctor', 'patient'].includes(user.role)) || (path === '/billing' && ['reception', 'patient'].includes(user.role)) || (path === '/beds' && user.role === 'reception')) {
+        return path;
+      }
+      return getDashboardPath(user.role);
+    }
     const query = new URLSearchParams();
     query.set('next', path);
     if (role) query.set('role', role);

@@ -14,7 +14,15 @@ import {
 } from '../utils';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
-const ALLOWED_EXTS = ['.pdf', '.png', '.jpg', '.jpeg', '.txt'];
+const EXT_MIME_MAP: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.txt': 'text/plain; charset=utf-8',
+};
+const ALLOWED_EXTS = Object.keys(EXT_MIME_MAP);
+const VALID_RECORD_TYPES = new Set(['visit_note', 'prescription', 'lab_report', 'discharge_summary', 'imaging']);
 
 function bytesToBase64Chunked(bytes: Uint8Array): string {
   const chunkSize = 8192;
@@ -89,7 +97,7 @@ async function parseRecordPayload(c: { req: { header: (n: string) => string | un
       const bytes = new Uint8Array(await f.arrayBuffer());
       fileMeta = {
         name: f.name || 'lab_report.pdf',
-        contentType: f.type || 'application/octet-stream',
+        contentType: EXT_MIME_MAP[ext] || 'application/octet-stream',
         size: bytes.byteLength,
         base64: bytesToBase64Chunked(bytes),
       };
@@ -154,6 +162,8 @@ recordsRoutes.post('/', requireAuth, async (c) => {
   const title = String(fields.title || '').trim();
   const recordType = String(fields.record_type || 'visit_note').trim();
   if (!patientId) return fail(c, 400, 'Patient ID is required.', 'patient');
+  const patExists = await c.env.DB.prepare('SELECT id FROM patients WHERE id = ?').bind(patientId).first();
+  if (!patExists) return fail(c, 404, 'Selected patient profile does not exist.', 'patient');
   if (user.role === 'doctor' && !isAdminUser(user)) {
     const allocated = await isPatientAllocatedToDoctor(c.env.DB, user.doctor_profile_id, patientId);
     if (!allocated) {
@@ -161,6 +171,22 @@ recordsRoutes.post('/', requireAuth, async (c) => {
     }
   }
   if (!title) return fail(c, 400, 'Title is required.', 'title');
+  if (!VALID_RECORD_TYPES.has(recordType)) return fail(c, 400, 'Invalid record_type.', 'record_type');
+
+  const tokenId = parseIntId(fields.token as string);
+  if (tokenId) {
+    const tokRow = await c.env.DB.prepare('SELECT patient_id FROM opd_tokens WHERE id = ?').bind(tokenId).first<Record<string, unknown>>();
+    if (!tokRow || Number(tokRow.patient_id) !== patientId) {
+      return fail(c, 400, 'Linked OPD token does not belong to the selected patient.', 'token');
+    }
+  }
+  const admissionId = parseIntId(fields.admission as string);
+  if (admissionId) {
+    const admRow = await c.env.DB.prepare('SELECT patient_id FROM admissions WHERE id = ?').bind(admissionId).first<Record<string, unknown>>();
+    if (!admRow || Number(admRow.patient_id) !== patientId) {
+      return fail(c, 400, 'Linked admission does not belong to the selected patient.', 'admission');
+    }
+  }
 
   const rxParsed = parsePrescriptionItems(fields.prescription_items);
   if (rxParsed.error) return fail(c, 400, rxParsed.error, 'prescription_items');
@@ -175,8 +201,8 @@ recordsRoutes.post('/', requireAuth, async (c) => {
     .bind(
       patientId,
       user.doctor_profile_id,
-      parseIntId(fields.token as string),
-      parseIntId(fields.admission as string),
+      tokenId,
+      admissionId,
       recordType,
       title,
       String(fields.diagnosis || ''),
@@ -191,10 +217,15 @@ recordsRoutes.post('/', requireAuth, async (c) => {
 
   const recordId = Number(res.meta.last_row_id);
   if (fileMeta) {
-    await c.env.DB
-      .prepare('INSERT INTO medical_record_files (record_id, filename, content_type, size_bytes, data_base64) VALUES (?, ?, ?, ?, ?)')
-      .bind(recordId, fileMeta.name, fileMeta.contentType, fileMeta.size, fileMeta.base64)
-      .run();
+    try {
+      await c.env.DB
+        .prepare('INSERT INTO medical_record_files (record_id, filename, content_type, size_bytes, data_base64) VALUES (?, ?, ?, ?, ?)')
+        .bind(recordId, fileMeta.name, fileMeta.contentType, fileMeta.size, fileMeta.base64)
+        .run();
+    } catch {
+      await c.env.DB.prepare('DELETE FROM medical_records WHERE id = ?').bind(recordId).run().catch(() => {});
+      return fail(c, 400, 'Attachment could not be stored (file may exceed D1 row limit). Use a smaller file under 1 MB.', 'attachment');
+    }
   }
 
   await recordAuditLog(c, {
@@ -232,10 +263,12 @@ recordsRoutes.get('/:pk/download', requireAuth, async (c) => {
 
   const bytes = base64ToBytes(String(fileRow.data_base64));
   const safeName = String(fileRow.filename || 'lab_report.pdf').replace(/["\r\n]/g, '');
+  const ext = safeName.includes('.') ? safeName.slice(safeName.lastIndexOf('.')).toLowerCase() : '';
   return new Response(bytes, {
     headers: {
-      'Content-Type': String(fileRow.content_type || 'application/octet-stream'),
+      'Content-Type': EXT_MIME_MAP[ext] || 'application/octet-stream',
       'Content-Disposition': `attachment; filename="${safeName}"`,
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 });
@@ -287,30 +320,37 @@ const updateRecordHandler = async (c: Context<AppEnv>) => {
     rxJson = JSON.stringify(rxParsed.items);
   }
 
-  await c.env.DB
-    .prepare(
-      `UPDATE medical_records
-       SET record_type = ?, title = ?, diagnosis = ?, visit_notes = ?, prescription_items = ?, attachment_name = ?, updated_at = ?
-       WHERE id = ?`
-    )
-    .bind(
-      fields.record_type !== undefined ? String(fields.record_type) : String(existing.record_type),
-      fields.title !== undefined ? String(fields.title) : String(existing.title),
-      fields.diagnosis !== undefined ? String(fields.diagnosis) : String(existing.diagnosis),
-      fields.visit_notes !== undefined ? String(fields.visit_notes) : String(existing.visit_notes),
-      rxJson,
-      fileMeta ? fileMeta.name : (existing.attachment_name as string | null),
-      nowIso(),
-      id
-    )
-    .run();
+  const nextType = fields.record_type !== undefined ? String(fields.record_type).trim() : String(existing.record_type);
+  if (!VALID_RECORD_TYPES.has(nextType)) return fail(c, 400, 'Invalid record_type.', 'record_type');
+  const nextTitle = fields.title !== undefined ? String(fields.title).trim() : String(existing.title);
+  if (!nextTitle) return fail(c, 400, 'Title cannot be blank.', 'title');
 
+  const ops = [
+    c.env.DB
+      .prepare(
+        `UPDATE medical_records
+         SET record_type = ?, title = ?, diagnosis = ?, visit_notes = ?, prescription_items = ?, attachment_name = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(
+        nextType,
+        nextTitle,
+        fields.diagnosis !== undefined ? String(fields.diagnosis) : String(existing.diagnosis),
+        fields.visit_notes !== undefined ? String(fields.visit_notes) : String(existing.visit_notes),
+        rxJson,
+        fileMeta ? fileMeta.name : (existing.attachment_name as string | null),
+        nowIso(),
+        id
+      ),
+  ];
   if (fileMeta) {
-    await c.env.DB
-      .prepare('INSERT OR REPLACE INTO medical_record_files (record_id, filename, content_type, size_bytes, data_base64) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, fileMeta.name, fileMeta.contentType, fileMeta.size, fileMeta.base64)
-      .run();
+    ops.push(
+      c.env.DB
+        .prepare('INSERT OR REPLACE INTO medical_record_files (record_id, filename, content_type, size_bytes, data_base64) VALUES (?, ?, ?, ?, ?)')
+        .bind(id, fileMeta.name, fileMeta.contentType, fileMeta.size, fileMeta.base64)
+    );
   }
+  await c.env.DB.batch(ops);
 
   await recordAuditLog(c, {
     action: 'UPDATE',
@@ -336,6 +376,7 @@ recordsRoutes.delete('/:pk', requireAuth, async (c) => {
     return c.json({ detail: 'You do not have permission to delete this medical record.' }, 403);
   }
 
+  await c.env.DB.prepare('DELETE FROM medical_records WHERE id = ?').bind(id).run();
   await recordAuditLog(c, {
     action: 'DELETE',
     resource_type: 'MedicalRecord',
@@ -343,6 +384,5 @@ recordsRoutes.delete('/:pk', requireAuth, async (c) => {
     patient_id: Number(existing.patient_id),
     details: `Deleted ${String(existing.record_type)}: ${String(existing.title)}`,
   });
-  await c.env.DB.prepare('DELETE FROM medical_records WHERE id = ?').bind(id).run();
   return c.body(null, 204);
 });

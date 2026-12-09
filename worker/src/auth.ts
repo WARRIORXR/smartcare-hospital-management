@@ -89,8 +89,18 @@ export function validatePasswordComplexity(
   if (common.has((password || '').toLowerCase())) {
     errors.push('This password is too common.');
   }
-  if (context?.username && password.toLowerCase().includes(context.username.toLowerCase()) && context.username.length >= 3) {
-    errors.push('Password is too similar to the username.');
+  const checks = [
+    { key: context?.username, msg: 'Password is too similar to the username.' },
+    { key: context?.email?.split('@')[0], msg: 'Password is too similar to your email.' },
+    { key: context?.first_name, msg: 'Password is too similar to your first name.' },
+    { key: context?.last_name, msg: 'Password is too similar to your last name.' },
+  ];
+  const lowerPw = password.toLowerCase();
+  for (const item of checks) {
+    const val = (item.key || '').trim();
+    if (val.length >= 3 && lowerPw.includes(val.toLowerCase())) {
+      errors.push(item.msg);
+    }
   }
   return errors;
 }
@@ -144,9 +154,29 @@ export async function verifyJwt(token: string, secret: string): Promise<JwtClaim
   }
 }
 
+export function getJwtSecret(env: Env): string | null {
+  const secret = env.JWT_SECRET;
+  if (!secret) {
+    console.error(JSON.stringify({ message: 'JWT_SECRET not configured' }));
+    return null;
+  }
+  return secret;
+}
+
 export async function isTokenBlacklisted(db: D1Database, jti: string): Promise<boolean> {
   const row = await db.prepare('SELECT jti FROM token_blacklist WHERE jti = ?').bind(jti).first();
   return Boolean(row);
+}
+
+/**
+ * Atomically marks a JWT ID consumed; returns false if it was already blacklisted.
+ */
+export async function tryConsumeToken(db: D1Database, jti: string, expiresAt: number): Promise<boolean> {
+  const res = await db
+    .prepare('INSERT OR IGNORE INTO token_blacklist (jti, expires_at) VALUES (?, ?)')
+    .bind(jti, expiresAt)
+    .run();
+  return Number(res.meta.changes || 0) > 0;
 }
 
 export async function blacklistToken(db: D1Database, jti: string, expiresAt: number): Promise<void> {
@@ -183,9 +213,8 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!match) {
     return c.json({ detail: 'Authentication credentials were not provided.' }, 401);
   }
-  const secret = c.env.JWT_SECRET;
+  const secret = getJwtSecret(c.env);
   if (!secret) {
-    console.error(JSON.stringify({ message: 'JWT_SECRET not configured' }));
     return c.json({ detail: 'Authentication service misconfigured.' }, 500);
   }
   const claims = await verifyJwt(match[1].trim(), secret);

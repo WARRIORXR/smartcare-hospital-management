@@ -9,10 +9,17 @@ import {
   isClinicalStaffUser,
   isPatientAllocatedToDoctor,
   isReceptionOrAdmin,
+  isUniqueConstraintError,
   nowIso,
+  parseBooleanFlag,
   parseIntId,
+  parseNonNegMoney,
+  parsePositiveInt,
   recordAuditLog,
 } from '../utils';
+
+const VALID_WARD_TYPES = new Set(['general', 'icu', 'semi', 'private', 'pediatric', 'maternity', 'emergency']);
+const VALID_BED_STATUSES = ['available', 'occupied', 'cleaning', 'maintenance', 'reserved'];
 
 export const bedsRoutes = new Hono<AppEnv>({ strict: false });
 
@@ -73,6 +80,19 @@ bedsRoutes.post('/wards', requireAuth, async (c) => {
   const name = String(body.name || '').trim();
   const wardType = String(body.ward_type || 'general').trim();
   if (!name) return fail(c, 400, 'Ward name is required.', 'name');
+  if (!VALID_WARD_TYPES.has(wardType)) return fail(c, 400, 'Invalid ward type.', 'ward_type');
+
+  let deptId: number | null = null;
+  if (body.department !== undefined && body.department !== null && body.department !== '') {
+    deptId = parseIntId(body.department);
+    if (!deptId) return fail(c, 400, 'Invalid department ID.', 'department');
+    const deptExists = await c.env.DB.prepare('SELECT id FROM departments WHERE id = ?').bind(deptId).first();
+    if (!deptExists) return fail(c, 400, 'Selected department does not exist.', 'department');
+  }
+  const totalBeds = body.total_beds === undefined || body.total_beds === '' ? 0 : parseNonNegMoney(body.total_beds);
+  if (totalBeds === null || !Number.isInteger(totalBeds)) return fail(c, 400, 'total_beds must be a non-negative integer.', 'total_beds');
+  const floorNum = body.floor_number === undefined || body.floor_number === '' ? 1 : parsePositiveInt(body.floor_number);
+  if (floorNum === null) return fail(c, 400, 'floor_number must be at least 1.', 'floor_number');
 
   const dup = await c.env.DB.prepare('SELECT id FROM wards WHERE name = ?').bind(name).first();
   if (dup) return fail(c, 400, 'Ward with this name already exists.', 'name');
@@ -82,10 +102,10 @@ bedsRoutes.post('/wards', requireAuth, async (c) => {
     .bind(
       name,
       wardType,
-      parseIntId(body.department as string),
-      Number(body.total_beds ?? 0),
-      Number(body.floor_number ?? 1),
-      body.is_active === false ? 0 : 1
+      deptId,
+      totalBeds,
+      floorNum,
+      parseBooleanFlag(body.is_active, true) ? 1 : 0
     )
     .run();
 
@@ -108,15 +128,26 @@ async function updateWardHandler(c: Context<AppEnv>) {
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
 
+  const nextName = body.name !== undefined ? String(body.name).trim() : String(existing.name);
+  if (!nextName) return fail(c, 400, 'Ward name cannot be empty.', 'name');
+  const dupWard = await c.env.DB.prepare('SELECT id FROM wards WHERE name = ? AND id != ?').bind(nextName, id).first();
+  if (dupWard) return fail(c, 400, 'Ward with this name already exists.', 'name');
+  const nextType = body.ward_type !== undefined ? String(body.ward_type).trim() : String(existing.ward_type);
+  if (!VALID_WARD_TYPES.has(nextType)) return fail(c, 400, 'Invalid ward type.', 'ward_type');
+  const nextTotalBeds = body.total_beds !== undefined ? parseNonNegMoney(body.total_beds) : Number(existing.total_beds);
+  if (nextTotalBeds === null || !Number.isInteger(nextTotalBeds)) return fail(c, 400, 'total_beds must be a non-negative integer.', 'total_beds');
+  const nextFloor = body.floor_number !== undefined ? parsePositiveInt(body.floor_number) : Number(existing.floor_number);
+  if (nextFloor === null) return fail(c, 400, 'floor_number must be at least 1.', 'floor_number');
+
   await c.env.DB
     .prepare('UPDATE wards SET name = ?, ward_type = ?, department_id = ?, total_beds = ?, floor_number = ?, is_active = ? WHERE id = ?')
     .bind(
-      body.name !== undefined ? String(body.name).trim() : String(existing.name),
-      body.ward_type !== undefined ? String(body.ward_type) : String(existing.ward_type),
+      nextName,
+      nextType,
       body.department !== undefined ? parseIntId(body.department as string) : (existing.department_id as number | null),
-      body.total_beds !== undefined ? Number(body.total_beds) : Number(existing.total_beds),
-      body.floor_number !== undefined ? Number(body.floor_number) : Number(existing.floor_number),
-      body.is_active !== undefined ? (body.is_active ? 1 : 0) : Number(existing.is_active),
+      nextTotalBeds,
+      nextFloor,
+      parseBooleanFlag(body.is_active, Boolean(existing.is_active)) ? 1 : 0,
       id
     )
     .run();
@@ -133,6 +164,17 @@ bedsRoutes.delete('/wards/:pk', requireAuth, async (c) => {
   const id = parseIntId(c.req.param('pk'));
   const existing = id ? await c.env.DB.prepare('SELECT id FROM wards WHERE id = ?').bind(id).first() : null;
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
+  const activeOrOccupied = await c.env.DB
+    .prepare(
+      `SELECT 1 FROM beds b
+       LEFT JOIN admissions a ON a.bed_id = b.id AND a.status = 'admitted'
+       WHERE b.ward_id = ? AND (b.status = 'occupied' OR a.id IS NOT NULL) LIMIT 1`
+    )
+    .bind(id)
+    .first();
+  if (activeOrOccupied) {
+    return fail(c, 400, 'Cannot delete a ward that has occupied beds or active inpatient admissions.');
+  }
   await c.env.DB.prepare('DELETE FROM wards WHERE id = ?').bind(id).run();
   return c.body(null, 204);
 });
@@ -188,11 +230,15 @@ bedsRoutes.post('/admissions/auto-admit', requireAuth, async (c) => {
   let docId = parseIntId(body.attending_doctor_id as string);
   const preferredWardId = parseIntId(body.preferred_ward_id as string);
 
+  if (!VALID_WARD_TYPES.has(wardType)) return fail(c, 400, 'Invalid ward type.', 'ward_type');
   if (!diagnosis) return fail(c, 400, 'Diagnosis is required.', 'diagnosis');
 
   if (tokenId) {
-    const tok = await c.env.DB.prepare('SELECT id, patient_id, doctor_id FROM opd_tokens WHERE id = ?').bind(tokenId).first<Record<string, unknown>>();
+    const tok = await c.env.DB.prepare('SELECT id, patient_id, doctor_id, status FROM opd_tokens WHERE id = ?').bind(tokenId).first<Record<string, unknown>>();
     if (!tok) return fail(c, 404, 'Token not found.');
+    if (['cancelled', 'skipped', 'admitted'].includes(String(tok.status))) {
+      return fail(c, 400, `Cannot admit from a token with status '${String(tok.status)}'.`);
+    }
     patientId = Number(tok.patient_id);
     if (!docId && tok.doctor_id) docId = Number(tok.doctor_id);
   } else if (!patientId) {
@@ -259,42 +305,64 @@ bedsRoutes.post('/admissions/auto-admit', requireAuth, async (c) => {
     );
   }
 
-  const bedId = Number(assigned.id);
+  let bedId = 0;
+  let claimedBed = assigned;
+  const candidates = preferredWardId
+    ? [assigned, ...availBeds.filter((b) => Number(b.id) !== Number(assigned.id))]
+    : availBeds;
   const ts = nowIso();
-  const admRes = await c.env.DB
-    .prepare(
-      `INSERT INTO admissions (patient_id, bed_id, attending_doctor_id, token_id, diagnosis, status, admission_date, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'admitted', ?, ?, ?)`
-    )
-    .bind(patientId, bedId, docId, tokenId, diagnosis, ts, ts, ts)
-    .run();
-
-  const admId = Number(admRes.meta.last_row_id);
-  const batchOps = [c.env.DB.prepare("UPDATE beds SET status = 'occupied', updated_at = ? WHERE id = ?").bind(ts, bedId)];
-  if (tokenId) {
-    batchOps.push(c.env.DB.prepare("UPDATE opd_tokens SET status = 'admitted', updated_at = ? WHERE id = ?").bind(ts, tokenId));
+  for (const cand of candidates) {
+    const claim = await c.env.DB
+      .prepare("UPDATE beds SET status = 'occupied', updated_at = ? WHERE id = ? AND status = 'available'")
+      .bind(ts, Number(cand.id))
+      .run();
+    if (Number(claim.meta.changes || 0) > 0) {
+      bedId = Number(cand.id);
+      claimedBed = cand;
+      break;
+    }
   }
-  await c.env.DB.batch(batchOps);
+  if (!bedId) {
+    return fail(c, 409, 'Available beds were occupied concurrently; please retry.');
+  }
+
+  let admId = 0;
+  try {
+    const admRes = await c.env.DB
+      .prepare(
+        `INSERT INTO admissions (patient_id, bed_id, attending_doctor_id, token_id, diagnosis, status, admission_date, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'admitted', ?, ?, ?)`
+      )
+      .bind(patientId, bedId, docId, tokenId, diagnosis, ts, ts, ts)
+      .run();
+    admId = Number(admRes.meta.last_row_id);
+    if (tokenId) {
+      await c.env.DB.prepare("UPDATE opd_tokens SET status = 'admitted', updated_at = ? WHERE id = ?").bind(ts, tokenId).run();
+    }
+  } catch (err) {
+    await c.env.DB.prepare("UPDATE beds SET status = 'available', updated_at = ? WHERE id = ?").bind(nowIso(), bedId).run().catch(() => {});
+    throw err;
+  }
 
   await recordAuditLog(c, {
     action: 'CREATE',
     resource_type: 'BedAdmission',
     resource_id: admId,
     patient_id: patientId,
-    details: `Admitted to ${String(assigned.ward_name)} Bed ${String(assigned.bed_number)}.`,
+    details: `Admitted to ${String(claimedBed.ward_name)} Bed ${String(claimedBed.bed_number)}.`,
   });
 
   const [admissionData] = await fetchAdmissionsDetailed(c.env.DB, 'WHERE a.id = ?', [admId]);
   return c.json(
     {
-      message: `${patName} admitted to bed ${String(assigned.bed_number)} in ${String(assigned.ward_name)}.`,
+      message: `${patName} admitted to bed ${String(claimedBed.bed_number)} in ${String(claimedBed.ward_name)}.`,
       admission: admissionData,
       assigned_bed: {
         id: bedId,
-        bed_number: String(assigned.bed_number),
-        ward_name: String(assigned.ward_name),
-        ward_type: String(assigned.ward_type),
-        floor_number: Number(assigned.floor_number || 1),
+        bed_number: String(claimedBed.bed_number),
+        ward_name: String(claimedBed.ward_name),
+        ward_type: String(claimedBed.ward_type),
+        floor_number: Number(claimedBed.floor_number || 1),
       },
     },
     201
@@ -376,29 +444,77 @@ bedsRoutes.post('/admissions', requireAuth, async (c) => {
   const bedId = parseIntId(body.bed as string);
   if (!patientId || !bedId) return c.json({ detail: 'patient and bed are required.' }, 400);
 
+  const [patRow, bedRow, existingAdm] = await Promise.all([
+    c.env.DB.prepare('SELECT id FROM patients WHERE id = ?').bind(patientId).first(),
+    c.env.DB.prepare('SELECT id, bed_number, status FROM beds WHERE id = ?').bind(bedId).first<Record<string, unknown>>(),
+    c.env.DB.prepare("SELECT id FROM admissions WHERE patient_id = ? AND status = 'admitted' LIMIT 1").bind(patientId).first(),
+  ]);
+  if (!patRow) return fail(c, 404, 'Patient not found.', 'patient');
+  if (!bedRow) return fail(c, 404, 'Bed not found.', 'bed');
+  if (existingAdm) return fail(c, 400, 'Patient already has an active ward admission.');
+  if (bedRow.status !== 'available') return fail(c, 400, `Bed ${String(bedRow.bed_number)} is currently ${String(bedRow.status)}.`);
+
+  const docId = parseIntId(body.attending_doctor as string);
+  if (body.attending_doctor !== undefined && body.attending_doctor !== null && body.attending_doctor !== '' && !docId) {
+    return fail(c, 400, 'Invalid attending_doctor ID.', 'attending_doctor');
+  }
+  const tokenId = parseIntId(body.token as string);
+
   const ts = nowIso();
-  const res = await c.env.DB
-    .prepare(
-      `INSERT INTO admissions (patient_id, bed_id, attending_doctor_id, token_id, diagnosis, status, admission_date, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'admitted', ?, ?, ?)`
-    )
-    .bind(patientId, bedId, parseIntId(body.attending_doctor as string), parseIntId(body.token as string), String(body.diagnosis || ''), ts, ts, ts)
+  const claim = await c.env.DB
+    .prepare("UPDATE beds SET status = 'occupied', updated_at = ? WHERE id = ? AND status = 'available'")
+    .bind(ts, bedId)
     .run();
-  await c.env.DB.prepare("UPDATE beds SET status = 'occupied', updated_at = ? WHERE id = ?").bind(ts, bedId).run();
-  const [created] = await fetchAdmissionsDetailed(c.env.DB, 'WHERE a.id = ?', [Number(res.meta.last_row_id)]);
+  if (!claim.meta.changes) {
+    return fail(c, 409, 'Bed was occupied concurrently; please select another bed.');
+  }
+
+  let admId = 0;
+  try {
+    const res = await c.env.DB
+      .prepare(
+        `INSERT INTO admissions (patient_id, bed_id, attending_doctor_id, token_id, diagnosis, status, admission_date, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'admitted', ?, ?, ?)`
+      )
+      .bind(patientId, bedId, docId, tokenId, String(body.diagnosis || ''), ts, ts, ts)
+      .run();
+    admId = Number(res.meta.last_row_id);
+    if (tokenId) {
+      await c.env.DB.prepare("UPDATE opd_tokens SET status = 'admitted', updated_at = ? WHERE id = ?").bind(ts, tokenId).run();
+    }
+  } catch (err) {
+    await c.env.DB.prepare("UPDATE beds SET status = 'available', updated_at = ? WHERE id = ?").bind(nowIso(), bedId).run().catch(() => {});
+    throw err;
+  }
+
+  await recordAuditLog(c, {
+    action: 'CREATE',
+    resource_type: 'BedAdmission',
+    resource_id: admId,
+    patient_id: patientId,
+    details: `Admitted patient #${patientId} to bed ${String(bedRow.bed_number)}.`,
+  });
+  const [created] = await fetchAdmissionsDetailed(c.env.DB, 'WHERE a.id = ?', [admId]);
   return c.json(created, 201);
 });
 
 bedsRoutes.patch('/:pk/status', requireAuth, async (c) => {
   if (!isReceptionOrAdmin(c.get('user')!)) return c.json({ detail: 'Reception or admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
-  const bed = id ? await c.env.DB.prepare('SELECT id, bed_number FROM beds WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
+  const bed = id ? await c.env.DB.prepare('SELECT id, bed_number, status FROM beds WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!bed) return c.json({ detail: 'Not found.' }, 404);
 
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
   const newStatus = String(body.status || '');
-  const valid = ['available', 'occupied', 'cleaning', 'maintenance', 'reserved'];
-  if (!valid.includes(newStatus)) return fail(c, 400, `Invalid status '${newStatus}'. Allowed: ${valid.join(', ')}`);
+  if (!VALID_BED_STATUSES.includes(newStatus)) return fail(c, 400, `Invalid status '${newStatus}'. Allowed: ${VALID_BED_STATUSES.join(', ')}`);
+
+  if (newStatus !== 'occupied') {
+    const activeAdm = await c.env.DB.prepare("SELECT id FROM admissions WHERE bed_id = ? AND status = 'admitted' LIMIT 1").bind(id).first();
+    if (activeAdm) return fail(c, 400, 'Cannot change status of an occupied bed. Discharge the admitted patient first.');
+  } else {
+    const activeAdm = await c.env.DB.prepare("SELECT id FROM admissions WHERE bed_id = ? AND status = 'admitted' LIMIT 1").bind(id).first();
+    if (!activeAdm) return fail(c, 400, 'Cannot mark a bed occupied without an active inpatient admission.');
+  }
 
   await c.env.DB.prepare('UPDATE beds SET status = ?, updated_at = ? WHERE id = ?').bind(newStatus, nowIso(), id).run();
   const [updated] = await fetchBedsDetailed(c.env.DB, true, { id: id! });
@@ -420,28 +536,60 @@ bedsRoutes.post('/', requireAuth, async (c) => {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);
   const body = await c.req.json<unknown>().catch((): Record<string, unknown> => ({}));
   const items = Array.isArray(body) ? body : [body];
-  const createdIds: number[] = [];
+  if (items.length === 0) return c.json({ detail: 'Provide at least one bed object.' }, 400);
 
+  const preparedItems: Array<{ wardId: number; bedNumber: string; status: string; hasO2: number; hasVent: number; hasMon: number }> = [];
+  const seenKeys = new Set<string>();
   const affectedWards = new Set<number>();
+
   for (const item of items) {
     const obj = item as Record<string, unknown>;
     const wardId = parseIntId(obj.ward as string);
     const bedNumber = String(obj.bed_number || '').trim().toUpperCase();
+    const status = String(obj.status || 'available').trim();
     if (!wardId || !bedNumber) return c.json({ detail: 'ward and bed_number are required.' }, 400);
-    const res = await c.env.DB
-      .prepare('INSERT INTO beds (ward_id, bed_number, status, has_oxygen, has_ventilator, has_monitor) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(wardId, bedNumber, String(obj.status || 'available'), obj.has_oxygen === false ? 0 : 1, obj.has_ventilator ? 1 : 0, obj.has_monitor ? 1 : 0)
-      .run();
-    createdIds.push(Number(res.meta.last_row_id));
+    if (!VALID_BED_STATUSES.includes(status) || status === 'occupied') {
+      return fail(c, 400, `Invalid initial bed status '${status}'. New beds cannot start occupied.`, 'status');
+    }
+    const key = `${wardId}:${bedNumber}`;
+    if (seenKeys.has(key)) return fail(c, 400, `Duplicate bed number '${bedNumber}' in request.`, 'bed_number');
+    seenKeys.add(key);
+    preparedItems.push({
+      wardId,
+      bedNumber,
+      status,
+      hasO2: parseBooleanFlag(obj.has_oxygen, true) ? 1 : 0,
+      hasVent: parseBooleanFlag(obj.has_ventilator, false) ? 1 : 0,
+      hasMon: parseBooleanFlag(obj.has_monitor, false) ? 1 : 0,
+    });
     affectedWards.add(wardId);
   }
+
   for (const wId of affectedWards) {
-    await c.env.DB.prepare('UPDATE wards SET total_beds = (SELECT COUNT(*) FROM beds WHERE ward_id = ?) WHERE id = ?').bind(wId, wId).run();
+    const wardRow = await c.env.DB.prepare('SELECT id FROM wards WHERE id = ?').bind(wId).first();
+    if (!wardRow) return fail(c, 404, `Ward #${wId} does not exist.`, 'ward');
   }
 
-  const all = await fetchBedsDetailed(c.env.DB, true);
-  const created = all.filter((b) => createdIds.includes(b.id));
-  return c.json(Array.isArray(body) ? created : created[0], 201);
+  try {
+    const stmts = preparedItems.map((it) =>
+      c.env.DB
+        .prepare('INSERT INTO beds (ward_id, bed_number, status, has_oxygen, has_ventilator, has_monitor) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(it.wardId, it.bedNumber, it.status, it.hasO2, it.hasVent, it.hasMon)
+    );
+    for (const wId of affectedWards) {
+      stmts.push(c.env.DB.prepare('UPDATE wards SET total_beds = (SELECT COUNT(*) FROM beds WHERE ward_id = ?) WHERE id = ?').bind(wId, wId));
+    }
+    const results = await c.env.DB.batch(stmts);
+    const createdIds = results.slice(0, preparedItems.length).map((r) => Number(r.meta.last_row_id));
+    const all = await fetchBedsDetailed(c.env.DB, true);
+    const created = all.filter((b) => createdIds.includes(b.id));
+    return c.json(Array.isArray(body) ? created : created[0], 201);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      return fail(c, 400, 'A bed with that number already exists in the ward.', 'bed_number');
+    }
+    throw err;
+  }
 });
 
 bedsRoutes.get('/:pk', requireAuth, async (c) => {
@@ -459,20 +607,31 @@ async function updateBedHandler(c: Context<AppEnv>) {
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
   const body = await c.req.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}));
 
-  const validStatuses = ['available', 'occupied', 'cleaning', 'maintenance', 'reserved'];
   const nextStatus = body.status !== undefined ? String(body.status) : String(existing.status);
-  if (!validStatuses.includes(nextStatus)) {
-    return fail(c, 400, `Invalid status '${nextStatus}'. Allowed: ${validStatuses.join(', ')}`, 'status');
+  if (!VALID_BED_STATUSES.includes(nextStatus)) {
+    return fail(c, 400, `Invalid status '${nextStatus}'. Allowed: ${VALID_BED_STATUSES.join(', ')}`, 'status');
   }
+  const activeAdm = await c.env.DB.prepare("SELECT id FROM admissions WHERE bed_id = ? AND status = 'admitted' LIMIT 1").bind(id).first();
+  if (activeAdm && nextStatus !== 'occupied') {
+    return fail(c, 400, 'Cannot change status while an inpatient is admitted to this bed.', 'status');
+  }
+  if (!activeAdm && nextStatus === 'occupied') {
+    return fail(c, 400, 'Cannot mark a bed occupied without an active inpatient admission.', 'status');
+  }
+
+  const nextBedNumber = body.bed_number !== undefined ? String(body.bed_number).trim().toUpperCase() : String(existing.bed_number);
+  if (!nextBedNumber) return fail(c, 400, 'Bed number cannot be empty.', 'bed_number');
+  const dupBed = await c.env.DB.prepare('SELECT id FROM beds WHERE ward_id = ? AND bed_number = ? AND id != ?').bind(Number(existing.ward_id), nextBedNumber, id).first();
+  if (dupBed) return fail(c, 400, `Bed ${nextBedNumber} already exists in this ward.`, 'bed_number');
 
   await c.env.DB
     .prepare('UPDATE beds SET bed_number = ?, status = ?, has_oxygen = ?, has_ventilator = ?, has_monitor = ?, updated_at = ? WHERE id = ?')
     .bind(
-      body.bed_number !== undefined ? String(body.bed_number).trim().toUpperCase() : String(existing.bed_number),
+      nextBedNumber,
       nextStatus,
-      body.has_oxygen !== undefined ? (body.has_oxygen ? 1 : 0) : Number(existing.has_oxygen),
-      body.has_ventilator !== undefined ? (body.has_ventilator ? 1 : 0) : Number(existing.has_ventilator),
-      body.has_monitor !== undefined ? (body.has_monitor ? 1 : 0) : Number(existing.has_monitor),
+      parseBooleanFlag(body.has_oxygen, Boolean(existing.has_oxygen)) ? 1 : 0,
+      parseBooleanFlag(body.has_ventilator, Boolean(existing.has_ventilator)) ? 1 : 0,
+      parseBooleanFlag(body.has_monitor, Boolean(existing.has_monitor)) ? 1 : 0,
       nowIso(),
       id
     )
@@ -487,10 +646,16 @@ bedsRoutes.patch('/:pk', requireAuth, updateBedHandler);
 bedsRoutes.delete('/:pk', requireAuth, async (c) => {
   if (!isAdminUser(c.get('user')!)) return c.json({ detail: 'Admin access required.' }, 403);
   const id = parseIntId(c.req.param('pk'));
-  const existing = id ? await c.env.DB.prepare('SELECT id, ward_id FROM beds WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
+  const existing = id ? await c.env.DB.prepare('SELECT id, ward_id, status FROM beds WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!existing) return c.json({ detail: 'Not found.' }, 404);
+  const activeAdm = await c.env.DB.prepare("SELECT id FROM admissions WHERE bed_id = ? AND status = 'admitted' LIMIT 1").bind(id).first();
+  if (existing.status === 'occupied' || activeAdm) {
+    return fail(c, 400, 'Cannot delete a bed with an active inpatient admission. Discharge the patient first.');
+  }
   const wId = Number(existing.ward_id);
-  await c.env.DB.prepare('DELETE FROM beds WHERE id = ?').bind(id).run();
-  await c.env.DB.prepare('UPDATE wards SET total_beds = (SELECT COUNT(*) FROM beds WHERE ward_id = ?) WHERE id = ?').bind(wId, wId).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM beds WHERE id = ?').bind(id),
+    c.env.DB.prepare('UPDATE wards SET total_beds = (SELECT COUNT(*) FROM beds WHERE ward_id = ?) WHERE id = ?').bind(wId, wId),
+  ]);
   return c.body(null, 204);
 });

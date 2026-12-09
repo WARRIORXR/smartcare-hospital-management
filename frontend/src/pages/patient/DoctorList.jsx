@@ -30,11 +30,27 @@ const DoctorList = () => {
   const [doctors, setDoctors] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDept, setSelectedDept] = useState('');
   const [onlyAvailable, setOnlyAvailable] = useState(false);
+
+  const fetchDirectory = () => {
+    setLoading(true);
+    setLoadError(false);
+    return Promise.all([hospitalService.getDepartments(false), hospitalService.getDoctors()])
+      .then(([depts, docs]) => {
+        setDepartments(Array.isArray(depts) ? depts : depts?.results || []);
+        setDoctors(Array.isArray(docs) ? docs : docs?.results || []);
+      })
+      .catch((err) => {
+        console.error('Failed to load doctor directory', err);
+        setLoadError(true);
+      })
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
     let active = true;
@@ -49,6 +65,7 @@ const DoctorList = () => {
         setDoctors(Array.isArray(docs) ? docs : docs?.results || []);
       } catch (err) {
         console.error('Failed to load doctor directory', err);
+        if (active) setLoadError(true);
       } finally {
         if (active) setLoading(false);
       }
@@ -191,6 +208,13 @@ const DoctorList = () => {
 
       {loading ? (
         <PageLoader label={t('docLoading')} />
+      ) : loadError ? (
+        <div role="alert" className="alert alert-danger justify-between">
+          <p>{t('docErrLoad') || 'Could not load doctor directory. Try again.'}</p>
+          <button type="button" onClick={fetchDirectory} className="btn btn-secondary btn-sm">
+            Retry
+          </button>
+        </div>
       ) : filteredDoctors.length === 0 ? (
         <div className="card empty-state">
           <h2 className="text-base font-medium text-ink">{t('docNoMatchTitle')}</h2>
@@ -271,7 +295,7 @@ const DoctorList = () => {
                 <button
                   type="button"
                   onClick={() => handleBookClick(doc.id)}
-                  disabled={!doc.is_available || isStaffLoggedIn}
+                  disabled={isStaffLoggedIn}
                   className="btn btn-primary mt-4 w-full"
                 >
                   {isStaffLoggedIn

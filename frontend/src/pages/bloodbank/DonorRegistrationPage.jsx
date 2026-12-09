@@ -39,10 +39,12 @@ const DonorRegistrationPage = () => {
 
   // Form State
   const [isFirstTimeDonor, setIsFirstTimeDonor] = useState(false);
+  const [fetchError, setFetchError] = useState(false);
+  const fetchSeqRef = useRef(0);
   const [formData, setFormData] = useState({
-    name: user?.first_name ? `${user.first_name} ${user.last_name}` : '',
+    name: '',
     blood_group: 'O+',
-    phone: user?.phone || '',
+    phone: '',
     city: '',
     last_donation_date: '',
     age: 25,
@@ -52,19 +54,24 @@ const DonorRegistrationPage = () => {
 
   // Fetch Donors
   const fetchDonors = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       setLoading(true);
+      setFetchError(false);
       const params = {};
       if (selectedGroup !== 'all') params.blood_group = selectedGroup;
       if (cityFilter.trim()) params.city = cityFilter.trim();
 
       const data = await bloodBankService.getDonors(params);
-      setDonors(data || []);
+      if (seq === fetchSeqRef.current) setDonors(data || []);
     } catch (err) {
       console.error('Failed to load donors', err);
-      showToast('Could not load the donor list. Try again.', 'error');
+      if (seq === fetchSeqRef.current) {
+        setFetchError(true);
+        showToast('Could not load the donor list. Try again.', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }, [selectedGroup, cityFilter, showToast]);
 
@@ -260,6 +267,7 @@ const DonorRegistrationPage = () => {
             <input
               id="donor-last"
               type="date"
+              max={toDateInput()}
               disabled={isFirstTimeDonor}
               value={formData.last_donation_date}
               onChange={(e) => setFormData({ ...formData, last_donation_date: e.target.value })}
@@ -326,6 +334,13 @@ const DonorRegistrationPage = () => {
 
           {loading ? (
             <PageLoader label="Loading donors" />
+          ) : fetchError ? (
+            <div role="alert" className="alert alert-danger m-4 justify-between">
+              <p>Could not load the donor list.</p>
+              <button type="button" onClick={fetchDonors} className="btn btn-secondary btn-sm">
+                Retry
+              </button>
+            </div>
           ) : donors.length === 0 ? (
             <div className="empty-state">
               <h3 className="text-base font-semibold text-ink">No donors match</h3>

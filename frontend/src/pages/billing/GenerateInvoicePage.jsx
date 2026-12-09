@@ -12,6 +12,7 @@ import { Plus, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import clinicalService from '../../services/clinicalService';
 import hospitalService from '../../services/hospitalService';
+import bedService from '../../services/bedService';
 import opdService from '../../services/opdService';
 import PageLoader from '../../components/common/PageLoader';
 import { useToast } from '../../context/ToastContext';
@@ -37,6 +38,7 @@ const GenerateInvoicePage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const submittingRef = useRef(false);
+  const [mountNowMs] = useState(() => Date.now());
 
   const isBillingStaff = Boolean(
     isAuthenticated && user && ['reception', 'admin'].includes(user.role)
@@ -47,6 +49,7 @@ const GenerateInvoicePage = () => {
 
   const [patients, setPatients] = useState([]);
   const [tokens, setTokens] = useState([]);
+  const [admissions, setAdmissions] = useState([]);
   const [doctors, setDoctors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -55,6 +58,7 @@ const GenerateInvoicePage = () => {
   const [formData, setFormData] = useState({
     patient_id: urlPatientId,
     token_id: urlTokenId,
+    admission_id: searchParams.get('admission') || '',
     discount_amount: '0',
     notes: '',
   });
@@ -67,18 +71,38 @@ const GenerateInvoicePage = () => {
       hospitalService.getPatients().catch(() => []),
       opdService.getTokens().catch(() => []),
       hospitalService.getDoctors().catch(() => []),
+      bedService.getActiveAdmissions().catch(() => []),
     ])
-      .then(([pats, toks, docs]) => {
+      .then(async ([pats, toks, docs, adms]) => {
         if (!active) return;
         const pList = Array.isArray(pats) ? pats : pats?.results || [];
-        const tList = Array.isArray(toks) ? toks : toks?.results || [];
+        let tList = Array.isArray(toks) ? toks : toks?.results || [];
         const dList = Array.isArray(docs) ? docs : docs?.results || [];
+        const aList = Array.isArray(adms) ? adms : adms?.results || [];
+
+        if (urlTokenId && !tList.some((t) => String(t.id) === String(urlTokenId))) {
+          try {
+            const singleTok = await opdService.getTokenById(urlTokenId);
+            if (singleTok && active) tList = [singleTok, ...tList];
+          } catch {
+            // token missing; handled gracefully
+          }
+        }
+        if (!active) return;
         setPatients(pList);
         setTokens(tList);
         setDoctors(dList);
-        if (!urlPatientId && !urlTokenId && pList.length > 0) {
-          setFormData((prev) => ({ ...prev, patient_id: prev.patient_id || String(pList[0].id) }));
-        }
+        setAdmissions(aList);
+
+        const matchedTok = urlTokenId ? tList.find((t) => String(t.id) === String(urlTokenId)) : null;
+        const derivedPatId = urlPatientId || (matchedTok?.patient ? String(matchedTok.patient) : '');
+        const patActiveAdm = derivedPatId ? aList.find((a) => String(a.patient) === String(derivedPatId)) : null;
+
+        setFormData((prev) => ({
+          ...prev,
+          patient_id: prev.patient_id || derivedPatId || (pList[0] ? String(pList[0].id) : ''),
+          admission_id: prev.admission_id || (patActiveAdm ? String(patActiveAdm.id) : ''),
+        }));
       })
       .catch(() => {
         if (active) setError('Could not load patients or OPD tokens.');
@@ -105,25 +129,33 @@ const GenerateInvoicePage = () => {
 
   const selectedPatient = patients.find((p) => String(p.id) === String(formData.patient_id));
   const selectedToken = tokens.find((t) => String(t.id) === String(formData.token_id));
+  const selectedAdmission = admissions.find((a) => String(a.id) === String(formData.admission_id));
   const linkedDoctor = selectedToken ? doctors.find((d) => String(d.id) === String(selectedToken.doctor)) : null;
 
-  // The consultation fee is known only when the token's doctor is in the list.
   const doctorFee = Number(linkedDoctor?.consultation_fee);
   const consultationFee =
-    selectedToken && linkedDoctor && Number.isFinite(doctorFee) && doctorFee > 0 ? doctorFee : null;
+    selectedToken && linkedDoctor && Number.isFinite(doctorFee) && doctorFee >= 0 ? doctorFee : null;
 
-  const validItems = extraItems.filter((it) => it.description.trim() && Number(it.unit_price) > 0);
+  const WARD_DAILY_RATES = { general: 1500, semi: 2500, private: 4500, icu: 8000, emergency: 3500, pediatric: 2000, maternity: 3000 };
+  const admissionDays = selectedAdmission
+    ? Math.max(1, Math.ceil(Math.max(1, (mountNowMs - Date.parse(selectedAdmission.admission_date)) / 3600000) / 24))
+    : 0;
+  const estimatedWardCharge = selectedAdmission
+    ? admissionDays * (WARD_DAILY_RATES[selectedAdmission.ward_type || 'general'] ?? 1500)
+    : 0;
+
+  const validItems = extraItems.filter((it) => it.description.trim() && it.unit_price !== '' && Number(it.unit_price) >= 0);
   const extraSubtotal = validItems.reduce((sum, it) => sum + Number(it.quantity || 1) * Number(it.unit_price || 0), 0);
   const discountVal = Math.max(0, Number(formData.discount_amount || 0));
-  const estimatedTotal = Math.max(0, (consultationFee || 0) + extraSubtotal - discountVal);
+  const estimatedTotal = Math.max(0, (consultationFee || 0) + estimatedWardCharge + extraSubtotal - discountVal);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submittingRef.current) return;
     setError('');
 
-    if (!formData.patient_id && !formData.token_id) {
-      setError('Choose a patient or an OPD token.');
+    if (!formData.patient_id && !formData.token_id && !formData.admission_id) {
+      setError('Choose a patient, OPD token, or active admission.');
       return;
     }
 
@@ -133,6 +165,7 @@ const GenerateInvoicePage = () => {
       await clinicalService.generateInvoice({
         patient_id: formData.patient_id ? parseInt(formData.patient_id, 10) : null,
         token_id: formData.token_id ? parseInt(formData.token_id, 10) : null,
+        admission_id: formData.admission_id ? parseInt(formData.admission_id, 10) : null,
         discount_amount: discountVal,
         notes: formData.notes.trim(),
         extra_items: validItems.map((it) => ({
@@ -189,9 +222,17 @@ const GenerateInvoicePage = () => {
                   </label>
                   <select
                     id="inv-patient"
-                    required={!formData.token_id}
+                    required={!formData.token_id && !formData.admission_id}
                     value={formData.patient_id}
-                    onChange={(e) => setFormData({ ...formData, patient_id: e.target.value })}
+                    onChange={(e) => {
+                      const pid = e.target.value;
+                      const patAdm = admissions.find((a) => String(a.patient) === String(pid));
+                      setFormData({
+                        ...formData,
+                        patient_id: pid,
+                        admission_id: patAdm ? String(patAdm.id) : '',
+                      });
+                    }}
                     className="input"
                   >
                     <option value="">Choose a patient</option>
@@ -228,6 +269,33 @@ const GenerateInvoicePage = () => {
                     ))}
                   </select>
                   <p className="field-hint">Selecting a token adds its consultation fee.</p>
+                </div>
+
+                <div>
+                  <label htmlFor="inv-admission" className="label">
+                    Active ward admission <span className="font-normal text-faint">(optional)</span>
+                  </label>
+                  <select
+                    id="inv-admission"
+                    value={formData.admission_id}
+                    onChange={(e) => {
+                      const adm = admissions.find((a) => String(a.id) === e.target.value);
+                      setFormData({
+                        ...formData,
+                        admission_id: e.target.value,
+                        patient_id: adm?.patient ? String(adm.patient) : formData.patient_id,
+                      });
+                    }}
+                    className="input"
+                  >
+                    <option value="">No ward admission</option>
+                    {admissions.map((adm) => (
+                      <option key={adm.id} value={adm.id}>
+                        {adm.patient_name} · {adm.ward_name} ({adm.bed_number})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="field-hint">Adds daily bed charges for the patient&apos;s ward stay.</p>
                 </div>
 
                 <div>
@@ -271,7 +339,7 @@ const GenerateInvoicePage = () => {
                 </button>
               </div>
 
-              <div className={`${ITEM_GRID} text-xs font-medium text-muted`}>
+              <div className="hidden sm:grid sm:items-center sm:gap-3 sm:grid-cols-[minmax(0,1.6fr)_150px_64px_116px_32px] text-xs font-medium text-muted">
                 <span>Item</span>
                 <span>Category</span>
                 <span>Qty</span>
@@ -371,7 +439,15 @@ const GenerateInvoicePage = () => {
                   </span>
                 </li>
               ))}
-              {!selectedToken && validItems.length === 0 && (
+              {selectedAdmission && (
+                <li className="flex items-baseline justify-between gap-4">
+                  <span className="text-ink">
+                    Ward stay ({selectedAdmission.ward_name}, {admissionDays}d)
+                  </span>
+                  <span className="shrink-0 text-ink">{formatMoney(estimatedWardCharge)}</span>
+                </li>
+              )}
+              {!selectedToken && !selectedAdmission && validItems.length === 0 && (
                 <li className="text-muted">Nothing to charge yet. Add an item or choose a token.</li>
               )}
             </ul>

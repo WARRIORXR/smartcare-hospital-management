@@ -616,9 +616,11 @@ export async function fetchBloodRequestsDetailed(db: D1Database, whereSql: strin
       status: String(r.status || 'pending'),
       status_display: displayLabel('reqStatus', String(r.status || 'pending')),
       required_by_date: r.required_by_date ? String(r.required_by_date) : null,
+      reviewed_by: r.reviewed_by_id ? Number(r.reviewed_by_id) : null,
+      rejection_reason: String(r.rejection_reason || ''),
       notes: String(r.notes || ''),
       available_units_now: avail,
-      is_stock_low: avail < 3 || avail < reqUnits,
+      is_stock_low: avail < Number(r.stock_threshold ?? 3) || avail < reqUnits,
       created_at: String(r.created_at),
       updated_at: String(r.updated_at),
     };

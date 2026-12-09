@@ -9,6 +9,8 @@ import {
   fullName,
   isAdminUser,
   isClinicalStaffUser,
+  isUniqueConstraintError,
+  isValidYmd,
   nowIso,
   parseIntId,
   recordAuditLog,
@@ -121,7 +123,8 @@ opdRoutes.get('/public/display/:doctor_id', requireAuth, async (c) => {
 
   const docDisplayName = `Dr. ${fullName(doc.first_name as string, doc.last_name as string, doc.username as string)}`;
   const room = String(doc.room_number || 'Room 101');
-  const sanitizeDisplay = (t: Record<string, unknown>) => ({
+  const avgMins = Math.max(1, Number(doc.avg_consult_minutes || 15));
+  const sanitizeDisplay = (t: Record<string, unknown>, waitMins: number | null = null) => ({
     id: Number(t.id),
     token_code: String(t.token_code),
     token_number: Number(t.token_number),
@@ -131,6 +134,7 @@ opdRoutes.get('/public/display/:doctor_id', requireAuth, async (c) => {
     status: String(t.status),
     time_slot: String(t.time_slot || ''),
     appointment_date: String(t.appointment_date),
+    approx_waiting_time: waitMins,
   });
 
   const nowServingRow = todayTokens.find((t) => t.status === 'called' || t.status === 'in_progress') ?? null;
@@ -142,11 +146,11 @@ opdRoutes.get('/public/display/:doctor_id', requireAuth, async (c) => {
       name: docDisplayName,
       department: String(doc.dept_name || 'General OPD'),
       room_number: room,
-      avg_consult_minutes: Number(doc.avg_consult_minutes || 15),
+      avg_consult_minutes: avgMins,
       is_available: Boolean(doc.is_available),
     },
-    now_serving: nowServingRow ? sanitizeDisplay(nowServingRow) : null,
-    next_tokens: next5.map(sanitizeDisplay),
+    now_serving: nowServingRow ? sanitizeDisplay(nowServingRow, 0) : null,
+    next_tokens: next5.map((t, idx) => sanitizeDisplay(t, (idx + 1) * avgMins)),
     stats: {
       current_token_number: Number(queue?.current_token || 0),
       waiting_count: todayTokens.filter((t) => t.status === 'waiting').length,
@@ -161,18 +165,19 @@ opdRoutes.get('/public/display/:doctor_id', requireAuth, async (c) => {
 opdRoutes.get('/doctors/:doctor_id/slots', requireAuth, async (c) => {
   const doctorId = parseIntId(c.req.param('doctor_id'));
   if (!doctorId) return c.json({ detail: 'Doctor not found.' }, 404);
-  const doc = await c.env.DB.prepare('SELECT id FROM doctors WHERE id = ?').bind(doctorId).first();
+  const doc = await c.env.DB.prepare('SELECT id, is_available FROM doctors WHERE id = ?').bind(doctorId).first<Record<string, unknown>>();
   if (!doc) return c.json({ detail: 'Doctor not found.' }, 404);
 
   const dateStr = c.req.query('date');
   const today = todayIstDate();
   let targetDate = today;
   if (dateStr) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    if (!isValidYmd(dateStr)) {
       return c.json({ detail: 'Invalid date format. Use YYYY-MM-DD.' }, 400);
     }
     targetDate = dateStr;
   }
+  const offDutyToday = targetDate === today && !doc.is_available;
 
   const leave = await c.env.DB
     .prepare('SELECT reason FROM doctor_leaves WHERE doctor_id = ? AND is_approved = 1 AND start_date <= ? AND end_date >= ? LIMIT 1')
@@ -193,13 +198,14 @@ opdRoutes.get('/doctors/:doctor_id/slots', requireAuth, async (c) => {
       time_slot: slot,
       booked_count: booked,
       capacity: 4,
-      available: !leave && booked < 4,
+      available: !leave && !offDutyToday && booked < 4,
     };
   });
 
   return c.json({
     doctor_id: doctorId,
     date: targetDate,
+    is_available: !offDutyToday,
     is_on_leave: Boolean(leave),
     leave_reason: leave ? String(leave.reason || '') : null,
     slots,
@@ -230,11 +236,11 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
 
   const today = todayIstDate();
   const appointmentDate = body.appointment_date ? String(body.appointment_date).trim() : today;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)) {
+  if (!isValidYmd(appointmentDate)) {
     return fail(c, 400, 'Invalid date format.', 'appointment_date');
   }
   const dayDiff = daysBetweenYmd(appointmentDate, today);
-  if (dayDiff < 0) return fail(c, 400, 'Cannot book appointments in the past.', 'appointment_date');
+  if (!Number.isFinite(dayDiff) || dayDiff < 0) return fail(c, 400, 'Cannot book appointments in the past.', 'appointment_date');
   if (dayDiff > 30) return fail(c, 400, 'Advance bookings can be made up to 30 days ahead.', 'appointment_date');
 
   const leave = await c.env.DB
@@ -249,8 +255,8 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
     return fail(c, 400, `Dr. ${String(doc.last_name || '')} is currently off duty.`, 'doctor');
   }
 
-  let patientId = parseIntId(body.patient as string);
-  if (user.role === 'patient') {
+  let patientId = parseIntId(body.patient);
+  if (user.role === 'patient' && !isAdminUser(user)) {
     if (!user.patient_profile_id) return fail(c, 400, 'Patient profile not found.', 'patient');
     if (patientId && patientId !== user.patient_profile_id) {
       return fail(c, 400, 'You may only book tokens for your own patient profile.', 'patient');
@@ -260,6 +266,9 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
     patientId = user.patient_profile_id;
   }
   if (!patientId) return fail(c, 400, 'Patient profile is required.', 'patient');
+
+  const patExists = await c.env.DB.prepare('SELECT id FROM patients WHERE id = ?').bind(patientId).first();
+  if (!patExists) return fail(c, 404, 'Selected patient profile does not exist.', 'patient');
 
   const dupToken = await c.env.DB
     .prepare(
@@ -297,42 +306,56 @@ opdRoutes.post('/tokens/generate', requireAuth, async (c) => {
   const symptoms = String(body.symptoms || '');
   const deptName = String(doc.dept_name || 'OPD');
   const prefix = deptName.length >= 3 ? deptName.slice(0, 3).toUpperCase() : 'MED';
-
-  const maxRow = await c.env.DB
-    .prepare('SELECT COALESCE(MAX(token_number), 0) AS max_num FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ?')
-    .bind(doctorId, appointmentDate)
-    .first<Record<string, unknown>>();
-  const nextNum = Number(maxRow?.max_num || 0) + 1;
-  const tokenCode = `${prefix}-${String(nextNum).padStart(3, '0')}`;
   const isAdvance = appointmentDate > today || Boolean(timeSlot) ? 1 : 0;
 
-  const res = await c.env.DB
-    .prepare(
-      `INSERT INTO opd_tokens
-       (patient_id, doctor_id, department_id, token_number, token_code, appointment_date, time_slot, is_advance_booking, status, priority, symptoms, is_emergency)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)`
-    )
-    .bind(
-      patientId,
-      doctorId,
-      doc.dept_id ? Number(doc.dept_id) : null,
-      nextNum,
-      tokenCode,
-      appointmentDate,
-      timeSlot,
-      isAdvance,
-      priority,
-      symptoms,
-      priority === 'emergency' ? 1 : 0
-    )
-    .run();
+  let nextNum = 0;
+  let tokenCode = '';
+  let tokenId = 0;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const maxRow = await c.env.DB
+      .prepare('SELECT COALESCE(MAX(token_number), 0) AS max_num FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ?')
+      .bind(doctorId, appointmentDate)
+      .first<Record<string, unknown>>();
+    nextNum = Number(maxRow?.max_num || 0) + 1;
+    tokenCode = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+    try {
+      const res = await c.env.DB
+        .prepare(
+          `INSERT INTO opd_tokens
+           (patient_id, doctor_id, department_id, token_number, token_code, appointment_date, time_slot, is_advance_booking, status, priority, symptoms, is_emergency)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)`
+        )
+        .bind(
+          patientId,
+          doctorId,
+          doc.dept_id ? Number(doc.dept_id) : null,
+          nextNum,
+          tokenCode,
+          appointmentDate,
+          timeSlot,
+          isAdvance,
+          priority,
+          symptoms,
+          priority === 'emergency' ? 1 : 0
+        )
+        .run();
+      tokenId = Number(res.meta.last_row_id);
+      break;
+    } catch (err) {
+      if (!isUniqueConstraintError(err) || attempt === 3) {
+        if (isUniqueConstraintError(err)) {
+          return fail(c, 409, 'Queue updated concurrently; please retry booking.');
+        }
+        throw err;
+      }
+    }
+  }
 
-  const tokenId = Number(res.meta.last_row_id);
   await c.env.DB
     .prepare(
       `INSERT INTO opd_queues (doctor_id, queue_date, current_token, total_tokens, avg_consult_minutes, is_active)
        VALUES (?, ?, 0, ?, ?, 1)
-       ON CONFLICT(doctor_id, queue_date) DO UPDATE SET total_tokens = excluded.total_tokens`
+       ON CONFLICT(doctor_id, queue_date) DO UPDATE SET total_tokens = MAX(total_tokens, excluded.total_tokens)`
     )
     .bind(doctorId, appointmentDate, nextNum, Number(doc.avg_consult_minutes || 15))
     .run();
@@ -369,7 +392,7 @@ opdRoutes.get('/tokens', requireAuth, async (c) => {
   const user = c.get('user')!;
   const dateStr = c.req.query('date');
   const today = todayIstDate();
-  const targetDate = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : today;
+  const targetDate = dateStr && isValidYmd(dateStr) ? dateStr : today;
 
   if (user.role === 'patient' && !isAdminUser(user)) {
     if (!user.patient_profile_id) return c.json([]);
@@ -377,7 +400,7 @@ opdRoutes.get('/tokens', requireAuth, async (c) => {
       await fetchTokensDetailed(c.env.DB, 'WHERE t.appointment_date = ? AND t.patient_id = ?', [targetDate, user.patient_profile_id], 't.token_number ASC')
     );
   }
-  if (!isClinicalStaffUser(user)) return c.json([]);
+  if (!isClinicalStaffUser(user)) return c.json({ detail: 'Not authorized to list OPD tokens.' }, 403);
 
   const clauses = ['t.appointment_date = ?'];
   const binds: unknown[] = [targetDate];
@@ -427,7 +450,7 @@ opdRoutes.post('/tokens/:pk/cancel', requireAuth, async (c) => {
   const tok = id ? await c.env.DB.prepare('SELECT id, patient_id, doctor_id, appointment_date, status, token_code FROM opd_tokens WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
   if (!tok) return c.json({ detail: 'Not found.' }, 404);
 
-  if (user.role === 'patient') {
+  if (user.role === 'patient' && !isAdminUser(user)) {
     if (!user.patient_profile_id || Number(tok.patient_id) !== user.patient_profile_id) {
       return c.json({ detail: 'You do not have permission to cancel this token.' }, 403);
     }
@@ -443,8 +466,16 @@ opdRoutes.post('/tokens/:pk/cancel', requireAuth, async (c) => {
     return c.json({ detail: `Cannot cancel token with status '${String(tok.status)}'.` }, 400);
   }
 
-  await c.env.DB.prepare("UPDATE opd_tokens SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(nowIso(), id).run();
-  await dispatchQueueProximityNotifications(c.env.DB, Number(tok.doctor_id), String(tok.appointment_date));
+  const cancelUpd = await c.env.DB
+    .prepare("UPDATE opd_tokens SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'waiting'")
+    .bind(nowIso(), id)
+    .run();
+  if (!cancelUpd.meta.changes) {
+    return c.json({ detail: 'Token status changed concurrently; please refresh.' }, 409);
+  }
+  if (String(tok.appointment_date) === todayIstDate()) {
+    await dispatchQueueProximityNotifications(c.env.DB, Number(tok.doctor_id), String(tok.appointment_date));
+  }
   await recordAuditLog(c, {
     action: 'UPDATE',
     resource_type: 'OPDTokenCancelled',
@@ -577,9 +608,9 @@ opdRoutes.post('/doctor/complete', requireAuth, async (c) => {
   const tokenId = parseIntId(body.token_id as string);
 
   const tok = tokenId
-    ? await c.env.DB.prepare('SELECT id, token_code, status FROM opd_tokens WHERE id = ? AND doctor_id = ?').bind(tokenId, doctorId).first<Record<string, unknown>>()
+    ? await c.env.DB.prepare('SELECT id, patient_id, token_code, status FROM opd_tokens WHERE id = ? AND doctor_id = ?').bind(tokenId, doctorId).first<Record<string, unknown>>()
     : await c.env.DB
-        .prepare("SELECT id, token_code, status FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND status IN ('called', 'in_progress') ORDER BY CASE status WHEN 'in_progress' THEN 0 ELSE 1 END ASC, id ASC LIMIT 1")
+        .prepare("SELECT id, patient_id, token_code, status FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND status IN ('called', 'in_progress') ORDER BY CASE status WHEN 'in_progress' THEN 0 ELSE 1 END ASC, id ASC LIMIT 1")
         .bind(doctorId, today)
         .first<Record<string, unknown>>();
 
@@ -587,8 +618,21 @@ opdRoutes.post('/doctor/complete', requireAuth, async (c) => {
     return c.json({ detail: 'No active called patient to complete.' }, 400);
   }
 
-  await c.env.DB.prepare("UPDATE opd_tokens SET status = 'completed', updated_at = ? WHERE id = ?").bind(nowIso(), Number(tok.id)).run();
+  const completeUpd = await c.env.DB
+    .prepare("UPDATE opd_tokens SET status = 'completed', updated_at = ? WHERE id = ? AND status IN ('called', 'in_progress')")
+    .bind(nowIso(), Number(tok.id))
+    .run();
+  if (!completeUpd.meta.changes) {
+    return c.json({ detail: 'Token status changed concurrently; please refresh.' }, 409);
+  }
   await dispatchQueueProximityNotifications(c.env.DB, doctorId, today);
+  await recordAuditLog(c, {
+    action: 'UPDATE',
+    resource_type: 'OPDTokenCompleted',
+    resource_id: Number(tok.id),
+    patient_id: Number(tok.patient_id),
+    details: `Completed consultation for token ${String(tok.token_code)}.`,
+  });
   const [updated] = await fetchTokensDetailed(c.env.DB, 'WHERE t.id = ?', [Number(tok.id)]);
   return c.json({
     message: `Consultation for Token ${String(tok.token_code)} marked as completed.`,
@@ -605,16 +649,29 @@ opdRoutes.post('/doctor/skip', requireAuth, async (c) => {
   const tokenId = parseIntId(body.token_id as string);
 
   const tok = tokenId
-    ? await c.env.DB.prepare('SELECT id, token_code FROM opd_tokens WHERE id = ? AND doctor_id = ?').bind(tokenId, doctorId).first<Record<string, unknown>>()
+    ? await c.env.DB.prepare("SELECT id, patient_id, token_code, status FROM opd_tokens WHERE id = ? AND doctor_id = ? AND status IN ('waiting', 'called', 'in_progress')").bind(tokenId, doctorId).first<Record<string, unknown>>()
     : await c.env.DB
-        .prepare(`SELECT id, token_code FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND status IN ('called', 'in_progress', 'waiting') ORDER BY CASE status WHEN 'called' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END ASC, ${PRIORITY_SQL} ASC, token_number ASC LIMIT 1`)
+        .prepare(`SELECT id, patient_id, token_code, status FROM opd_tokens WHERE doctor_id = ? AND appointment_date = ? AND status IN ('called', 'in_progress', 'waiting') ORDER BY CASE status WHEN 'called' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END ASC, ${PRIORITY_SQL} ASC, token_number ASC LIMIT 1`)
         .bind(doctorId, today)
         .first<Record<string, unknown>>();
 
-  if (!tok) return c.json({ detail: 'No patient found to skip.' }, 400);
+  if (!tok) return c.json({ detail: 'No active waiting or called patient found to skip.' }, 400);
 
-  await c.env.DB.prepare("UPDATE opd_tokens SET status = 'skipped', updated_at = ? WHERE id = ?").bind(nowIso(), Number(tok.id)).run();
+  const skipUpd = await c.env.DB
+    .prepare("UPDATE opd_tokens SET status = 'skipped', updated_at = ? WHERE id = ? AND status IN ('waiting', 'called', 'in_progress')")
+    .bind(nowIso(), Number(tok.id))
+    .run();
+  if (!skipUpd.meta.changes) {
+    return c.json({ detail: 'Token status changed concurrently; please refresh.' }, 409);
+  }
   await dispatchQueueProximityNotifications(c.env.DB, doctorId, today);
+  await recordAuditLog(c, {
+    action: 'UPDATE',
+    resource_type: 'OPDTokenSkipped',
+    resource_id: Number(tok.id),
+    patient_id: Number(tok.patient_id),
+    details: `Skipped token ${String(tok.token_code)}.`,
+  });
   const [updated] = await fetchTokensDetailed(c.env.DB, 'WHERE t.id = ?', [Number(tok.id)]);
   return c.json({
     message: `Token ${String(tok.token_code)} marked as skipped.`,
@@ -627,12 +684,16 @@ opdRoutes.get('/notifications', requireAuth, async (c) => {
   const clauses: string[] = [];
   const binds: unknown[] = [];
 
-  if (user.role === 'patient') {
+  if (user.role === 'patient' && !isAdminUser(user)) {
     if (!user.patient_profile_id) return c.json([]);
     clauses.push('n.patient_id = ?');
     binds.push(user.patient_profile_id);
+  } else if (user.role === 'doctor' && !isAdminUser(user)) {
+    if (!user.doctor_profile_id) return c.json([]);
+    clauses.push('t.doctor_id = ?');
+    binds.push(user.doctor_profile_id);
   } else if (!isClinicalStaffUser(user)) {
-    return c.json([]);
+    return c.json({ detail: 'Not authorized to view OPD notifications.' }, 403);
   }
 
   const channel = c.req.query('channel');

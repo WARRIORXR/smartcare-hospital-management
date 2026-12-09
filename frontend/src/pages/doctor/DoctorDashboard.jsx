@@ -15,6 +15,7 @@ import bedService from '../../services/bedService';
 import bloodBankService from '../../services/bloodBankService';
 import hospitalService from '../../services/hospitalService';
 import Modal from '../../components/common/Modal';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import BloodRequestModal from '../../components/common/BloodRequestModal';
 import PatientJourneyModal from '../../components/common/PatientJourneyModal';
 import PageLoader from '../../components/common/PageLoader';
@@ -30,11 +31,13 @@ import {
 } from '../../utils/format';
 import { apiErrorMessage } from '../../services/api';
 
-// The same four ward types the ward beds page offers
 const WARD_TYPES = [
   { id: 'general', label: 'General ward' },
   { id: 'icu', label: 'Intensive care (ICU)' },
+  { id: 'semi', label: 'Semi-private room' },
   { id: 'private', label: 'Private room' },
+  { id: 'pediatric', label: 'Paediatric ward' },
+  { id: 'maternity', label: 'Maternity ward' },
   { id: 'emergency', label: 'Emergency ward' },
 ];
 
@@ -44,7 +47,9 @@ const DoctorDashboard = () => {
 
   // Queue Data
   const [queueData, setQueueData] = useState(null);
+  const [queueError, setQueueError] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [leaveDeleteTarget, setLeaveDeleteTarget] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [togglingDuty, setTogglingDuty] = useState(false);
   const actionRef = useRef(false);
@@ -97,9 +102,13 @@ const DoctorDashboard = () => {
       if (!silent) setLoading(true);
       const data = await opdService.getDoctorQueue();
       setQueueData(data);
+      setQueueError(false);
     } catch (err) {
       console.error('Failed to load doctor queue', err);
-      if (!silent) showAlert('error', 'Could not load today’s OPD queue.');
+      if (!silent) {
+        setQueueError(true);
+        showAlert('error', 'Could not load today’s OPD queue.');
+      }
     } finally {
       if (!silent) setLoading(false);
     }
@@ -205,12 +214,18 @@ const DoctorDashboard = () => {
   };
 
   const handleDeleteLeave = async (leaveId) => {
+    if (actionRef.current) return;
+    actionRef.current = true;
     try {
+      setActionLoading(true);
       await hospitalService.deleteLeave(leaveId);
       showAlert('success', 'Leave cancelled.');
       await loadHospitalData();
     } catch (err) {
       showAlert('error', apiErrorMessage(err, 'Could not cancel the leave.'));
+    } finally {
+      setActionLoading(false);
+      actionRef.current = false;
     }
   };
 
@@ -478,7 +493,14 @@ const DoctorDashboard = () => {
       <section>
         <h2 className="text-sm font-semibold text-ink">Now in this room</h2>
 
-        {currentPatient ? (
+        {queueError && !queueData ? (
+          <div role="alert" className="alert alert-danger mt-3 justify-between">
+            <p>Could not load today&apos;s OPD queue.</p>
+            <button type="button" onClick={() => loadQueue(false)} className="btn btn-secondary btn-sm">
+              Retry
+            </button>
+          </div>
+        ) : currentPatient ? (
           <div className="card mt-3 p-5">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
               <div className="min-w-0">
@@ -826,84 +848,98 @@ const DoctorDashboard = () => {
         </div>
       ) : activeTab === 'completed' ? (
         <div className="card overflow-x-auto">
-          <table className="min-w-full divide-y divide-hairline text-left text-xs">
-            <thead>
-              <tr>
-                <th scope="col" className="th">Token</th>
-                <th scope="col" className="th">Patient</th>
-                <th scope="col" className="th">Priority</th>
-                <th scope="col" className="th">Status</th>
-                <th scope="col" className="th text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {completedList.map((token) => (
-                <tr key={token.id} className="transition-colors hover:bg-raised/60">
-                  <td className="px-5 py-4 font-mono font-medium text-ink">
-                    {token.token_code}
-                  </td>
-                  <td className="td">
-                    {token.patient_name}
-                  </td>
-                  <td className="td">{getPriorityBadge(token.priority)}</td>
-                  <td className="td">
-                    <span className="badge badge-success">
-                      Completed
-                    </span>
-                  </td>
-                  <td className="px-5 py-4 text-right space-x-1.5 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/records?patient=${token.patient}&new=1`)}
-                      className="btn btn-secondary btn-sm"
-                    >
-                      Rx / Lab
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenJourneyModal(token.patient)}
-                      className="btn btn-secondary btn-sm"
-                    >
-                      Timeline
-                    </button>
-                  </td>
+          {completedList.length === 0 ? (
+            <div className="empty-state">
+              <p className="text-base font-medium text-ink">No completed visits yet today</p>
+              <p className="mt-1 text-sub">Finished consultations appear here with shortcuts to write prescriptions.</p>
+            </div>
+          ) : (
+            <table className="min-w-full divide-y divide-hairline text-left text-xs">
+              <thead>
+                <tr>
+                  <th scope="col" className="th">Token</th>
+                  <th scope="col" className="th">Patient</th>
+                  <th scope="col" className="th">Priority</th>
+                  <th scope="col" className="th">Status</th>
+                  <th scope="col" className="th text-right">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {completedList.map((token) => (
+                  <tr key={token.id} className="transition-colors hover:bg-raised/60">
+                    <td className="px-5 py-4 font-mono font-medium text-ink">
+                      {token.token_code}
+                    </td>
+                    <td className="td">
+                      {token.patient_name}
+                    </td>
+                    <td className="td">{getPriorityBadge(token.priority)}</td>
+                    <td className="td">
+                      <span className="badge badge-success">
+                        Completed
+                      </span>
+                    </td>
+                    <td className="px-5 py-4 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/records?patient=${token.patient}&new=1`)}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        Rx / Lab
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenJourneyModal(token.patient)}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        Timeline
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       ) : (
         <div className="card overflow-x-auto">
-          <table className="min-w-full divide-y divide-hairline text-left text-xs">
-            <thead>
-              <tr>
-                <th scope="col" className="th">Token</th>
-                <th scope="col" className="th">Patient</th>
-                <th scope="col" className="th text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {skippedList.map((token) => (
-                <tr key={token.id} className="transition-colors hover:bg-raised/60">
-                  <td className="px-5 py-4 font-mono font-medium text-ink">
-                    {token.token_code}
-                  </td>
-                  <td className="td">
-                    {token.patient_name}
-                  </td>
-                  <td className="td text-right">
-                    <button
-                      type="button"
-                      onClick={() => handleCallNext(token.id)}
-                      className="btn btn-primary btn-sm"
-                    >
-                      Call now
-                    </button>
-                  </td>
+          {skippedList.length === 0 ? (
+            <div className="empty-state">
+              <p className="text-base font-medium text-ink">No skipped tokens</p>
+              <p className="mt-1 text-sub">Tokens skipped when a patient is away appear here so you can recall them.</p>
+            </div>
+          ) : (
+            <table className="min-w-full divide-y divide-hairline text-left text-xs">
+              <thead>
+                <tr>
+                  <th scope="col" className="th">Token</th>
+                  <th scope="col" className="th">Patient</th>
+                  <th scope="col" className="th text-right">Action</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {skippedList.map((token) => (
+                  <tr key={token.id} className="transition-colors hover:bg-raised/60">
+                    <td className="px-5 py-4 font-mono font-medium text-ink">
+                      {token.token_code}
+                    </td>
+                    <td className="td">
+                      {token.patient_name}
+                    </td>
+                    <td className="td text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleCallNext(token.id)}
+                        className="btn btn-primary btn-sm"
+                      >
+                        Call now
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       )}
 
@@ -1086,7 +1122,14 @@ const DoctorDashboard = () => {
                   required
                   min={toDateInput()}
                   value={leaveForm.start_date}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, start_date: e.target.value })}
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
+                    setLeaveForm((prev) => ({
+                      ...prev,
+                      start_date: nextStart,
+                      end_date: prev.end_date && prev.end_date < nextStart ? nextStart : prev.end_date,
+                    }));
+                  }}
                   className="input"
                 />
               </div>
@@ -1148,7 +1191,8 @@ const DoctorDashboard = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleDeleteLeave(lv.id)}
+                      disabled={actionLoading}
+                      onClick={() => setLeaveDeleteTarget(lv)}
                       className="btn btn-danger-quiet btn-sm shrink-0"
                     >
                       Cancel leave
@@ -1160,6 +1204,20 @@ const DoctorDashboard = () => {
           </section>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(leaveDeleteTarget)}
+        title="Cancel scheduled leave?"
+        message={leaveDeleteTarget ? `Remove leave from ${formatDate(leaveDeleteTarget.start_date)} to ${formatDate(leaveDeleteTarget.end_date)}.` : ''}
+        confirmLabel="Cancel leave"
+        danger
+        onCancel={() => setLeaveDeleteTarget(null)}
+        onConfirm={() => {
+          const target = leaveDeleteTarget;
+          setLeaveDeleteTarget(null);
+          if (target) handleDeleteLeave(target.id);
+        }}
+      />
 
     </div>
   );

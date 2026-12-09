@@ -4,7 +4,7 @@
  * Set a new password after opening a reset link.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
@@ -20,9 +20,16 @@ const ResetPassword = () => {
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -41,13 +48,13 @@ const ResetPassword = () => {
         confirm_password: confirmPassword,
       });
       setSuccess(true);
-      setTimeout(() => navigate('/login'), 2000);
+      timerRef.current = setTimeout(() => navigate('/login'), 2000);
     } catch (err) {
       const data = err.response?.data;
       if (data?.new_password) {
         setError(Array.isArray(data.new_password) ? data.new_password[0] : data.new_password);
       } else {
-        setError(data?.detail || t('rpErrInvalid'));
+        setError(err?.response?.status === 400 ? t('rpErrInvalid') : (data?.detail || t('rpErrInvalid')));
       }
     } finally {
       setLoading(false);
@@ -87,32 +94,50 @@ const ResetPassword = () => {
               <label htmlFor="new-password" className="label">
                 {t('rpFieldNewPassword')}
               </label>
-              <input
-                id="new-password"
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="input"
-              />
+              <div className="relative">
+                <input
+                  id="new-password"
+                  type={showNewPw ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="input pr-16"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPw((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-xs font-medium text-cobalt hover:underline"
+                >
+                  {showNewPw ? t('regHide') : t('regShow')}
+                </button>
+              </div>
             </div>
 
             <div>
               <label htmlFor="confirm-password" className="label">
                 {t('rpFieldConfirmPassword')}
               </label>
-              <input
-                id="confirm-password"
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="input"
-              />
+              <div className="relative">
+                <input
+                  id="confirm-password"
+                  type={showConfirmPw ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="input pr-16"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPw((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-xs font-medium text-cobalt hover:underline"
+                >
+                  {showConfirmPw ? t('regHide') : t('regShow')}
+                </button>
+              </div>
             </div>
 
             <button type="submit" disabled={loading} className="btn btn-primary btn-lg w-full">

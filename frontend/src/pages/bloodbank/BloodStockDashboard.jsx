@@ -93,8 +93,10 @@ const BloodStockDashboard = () => {
       setStockList(data.stock || []);
       setSummary(data.summary || {});
 
-      // Also fetch batches silently
-      bloodBankService.getBatches().then((b) => setBatches(b || [])).catch(() => {});
+      // Also fetch batches
+      bloodBankService.getBatches().then((b) => setBatches(b || [])).catch((err) => {
+        console.error('Failed to load blood batches:', err);
+      });
     } catch (err) {
       console.error('Failed to load blood stock:', err);
       setError('Could not load the blood stock. Check the connection and try again.');
@@ -128,10 +130,11 @@ const BloodStockDashboard = () => {
 
   // Open Update Modal for a specific group
   const handleOpenUpdate = (bloodGroup = 'O-', initialAction = 'add') => {
+    const existing = stockList.find((s) => s.blood_group === bloodGroup);
     setUpdateForm({
       blood_group: bloodGroup,
       action: initialAction,
-      units: initialAction === 'set' ? 10 : 2,
+      units: initialAction === 'set' ? (existing?.units_available ?? 10) : 2,
       expiry_date: getDefaultExpiryDate(),
       donor_name: '',
       notes: '',
@@ -142,7 +145,7 @@ const BloodStockDashboard = () => {
   // Submit Stock Update
   const handleFormSubmit = async (e) => {
     e.preventDefault();
-    if (!updateForm.expiry_date) {
+    if (updateForm.action !== 'deduct' && !updateForm.expiry_date) {
       showToast('Choose the expiry date of the batch.', 'error');
       return;
     }
@@ -153,14 +156,14 @@ const BloodStockDashboard = () => {
         blood_group: updateForm.blood_group,
         units: parseInt(updateForm.units, 10),
         action: updateForm.action,
-        expiry_date: updateForm.expiry_date,
+        expiry_date: updateForm.action === 'deduct' ? undefined : updateForm.expiry_date,
         donor_name: updateForm.donor_name,
         notes: updateForm.notes,
       });
 
       showToast(res.message || 'Stock updated.', 'success');
       setShowUpdateModal(false);
-      await fetchStock(true);
+      await fetchStock();
     } catch (err) {
       console.error('Failed to update stock:', err);
       showToast(apiErrorMessage(err, 'Could not update the stock.'), 'error');
@@ -541,18 +544,20 @@ const BloodStockDashboard = () => {
             <p className="field-hint">One unit is about 450 ml of whole blood.</p>
           </div>
 
-          <div>
-            <label htmlFor="stock-expiry" className="label">Expiry date</label>
-            <input
-              id="stock-expiry"
-              type="date"
-              required
-              value={updateForm.expiry_date}
-              onChange={(e) => setUpdateForm({ ...updateForm, expiry_date: e.target.value })}
-              className="input"
-            />
-            <p className="field-hint">Whole blood keeps for 35 days at 2°C to 6°C.</p>
-          </div>
+          {updateForm.action !== 'deduct' && (
+            <div>
+              <label htmlFor="stock-expiry" className="label">Expiry date</label>
+              <input
+                id="stock-expiry"
+                type="date"
+                required
+                value={updateForm.expiry_date}
+                onChange={(e) => setUpdateForm({ ...updateForm, expiry_date: e.target.value })}
+                className="input"
+              />
+              <p className="field-hint">Whole blood keeps for 35 days at 2°C to 6°C.</p>
+            </div>
+          )}
 
           <div>
             <label htmlFor="stock-source" className="label">

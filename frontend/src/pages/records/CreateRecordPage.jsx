@@ -36,7 +36,7 @@ const CreateRecordPage = () => {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const submittingRef = useRef(false);
+  const fileInputRef = useRef(null);
 
   const isClinician = Boolean(
     isAuthenticated && user && ['doctor', 'admin'].includes(user.role)
@@ -66,7 +66,12 @@ const CreateRecordPage = () => {
         if (!active) return;
         const list = Array.isArray(pats) ? pats : pats?.results || [];
         setPatients(list);
-        if (!urlPatientId && list.length > 0) {
+        if (urlPatientId) {
+          if (!list.some((p) => String(p.id) === String(urlPatientId))) {
+            setFormData((prev) => ({ ...prev, patient: '' }));
+            setError('Selected patient is unavailable or not allocated to you. Choose from the list.');
+          }
+        } else if (list.length > 0) {
           setFormData((prev) => ({ ...prev, patient: prev.patient || String(list[0].id) }));
         }
       })
@@ -258,7 +263,7 @@ const CreateRecordPage = () => {
                 </button>
               </div>
 
-              <div className={`${MED_GRID} text-xs font-medium text-muted`}>
+              <div className="hidden sm:grid sm:items-center sm:gap-2 sm:grid-cols-[minmax(0,1.6fr)_100px_minmax(0,1.2fr)_90px_32px] text-xs font-medium text-muted">
                 <span>Medicine</span>
                 <span>Dose</span>
                 <span>Frequency</span>
@@ -322,14 +327,24 @@ const CreateRecordPage = () => {
                 <Upload size={16} strokeWidth={1.5} />
                 {attachment ? 'Choose another file' : 'Choose a file'}
                 <input
+                  ref={fileInputRef}
                   id="rec-file"
                   type="file"
                   accept=".pdf,.png,.jpg,.jpeg,.txt"
-                  onChange={(e) => setAttachment(e.target.files?.[0] || null)}
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] || null;
+                    if (picked && picked.size > 5 * 1024 * 1024) {
+                      setError('Attachment exceeds the 5 MB limit.');
+                      e.target.value = '';
+                      return;
+                    }
+                    setError('');
+                    setAttachment(picked);
+                  }}
                   className="sr-only"
                 />
               </label>
-              <p className="field-hint">PDF, PNG or JPG, up to 5 MB.</p>
+              <p className="field-hint">PDF, PNG, JPG or TXT, up to 5 MB.</p>
               {attachment && (
                 <div className="raised-box mt-3 flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <p className="min-w-0 truncate text-[13px] text-ink">
@@ -339,7 +354,10 @@ const CreateRecordPage = () => {
                   <button
                     type="button"
                     aria-label="Remove file"
-                    onClick={() => setAttachment(null)}
+                    onClick={() => {
+                      setAttachment(null);
+                      if (fileInputRef.current) fileInputRef.current.value = '';
+                    }}
                     className="shrink-0 cursor-pointer rounded-md p-1 text-faint transition-colors hover:bg-card hover:text-ink"
                   >
                     <X size={16} strokeWidth={1.5} />

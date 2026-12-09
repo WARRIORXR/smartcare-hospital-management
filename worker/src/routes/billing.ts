@@ -44,7 +44,7 @@ billingRoutes.get('/invoices', requireAuth, async (c) => {
     if (!user.patient_profile_id) return c.json([]);
     return c.json(await fetchInvoicesDetailed(c.env.DB, 'WHERE inv.patient_id = ?', [user.patient_profile_id]));
   }
-  if (!isReceptionOrAdmin(user)) return c.json([]);
+  if (!isReceptionOrAdmin(user)) return c.json({ detail: 'Not authorized to access hospital invoices.' }, 403);
 
   const clauses: string[] = [];
   const binds: unknown[] = [];
@@ -94,6 +94,9 @@ billingRoutes.post('/invoices/generate', requireAuth, async (c) => {
       .bind(tokenId)
       .first<Record<string, unknown>>();
     if (!tokenRow) return c.json({ detail: 'Token not found.' }, 404);
+    if (patientId && Number(tokenRow.patient_id) !== patientId) {
+      return fail(c, 400, 'Selected OPD token does not belong to the chosen patient.', 'token_id');
+    }
     patientId = patientId || Number(tokenRow.patient_id);
   }
 
@@ -109,6 +112,9 @@ billingRoutes.post('/invoices/generate', requireAuth, async (c) => {
       .bind(admissionId)
       .first<Record<string, unknown>>();
     if (!admRow) return c.json({ detail: 'Admission not found.' }, 404);
+    if (patientId && Number(admRow.patient_id) !== patientId) {
+      return fail(c, 400, 'Selected admission does not belong to the chosen patient.', 'admission_id');
+    }
     patientId = patientId || Number(admRow.patient_id);
   }
 
@@ -120,10 +126,14 @@ billingRoutes.post('/invoices/generate', requireAuth, async (c) => {
   if (!patExists) return c.json({ detail: 'Patient not found.' }, 404);
 
   const itemsToInsert: Array<{ description: string; category: string; quantity: number; unit_price: number; line_total: number }> = [];
+  const VALID_CATEGORIES = new Set(['opd_fee', 'ward_charge', 'medicine', 'lab_test', 'procedure', 'other']);
 
   if (tokenRow) {
-    const rawFee = Number(tokenRow.consultation_fee || 0);
-    const fee = rawFee > 0 ? round2(rawFee) : 500.0;
+    const rawFee =
+      tokenRow.consultation_fee !== null && tokenRow.consultation_fee !== undefined
+        ? Number(tokenRow.consultation_fee)
+        : 500.0;
+    const fee = Number.isFinite(rawFee) && rawFee >= 0 ? round2(rawFee) : 500.0;
     const docLabel = tokenRow.username
       ? `Dr. ${fullName(tokenRow.first_name as string, tokenRow.last_name as string, tokenRow.username as string)}`
       : 'OPD Specialist';
@@ -158,9 +168,11 @@ billingRoutes.post('/invoices/generate', requireAuth, async (c) => {
     if (qty === null) return fail(c, 400, 'extra_items quantity must be a positive integer.', 'extra_items');
     const unitPrice = parseNonNegMoney(extra.unit_price === undefined ? 0 : extra.unit_price);
     if (unitPrice === null) return fail(c, 400, 'extra_items unit_price must be a non-negative number.', 'extra_items');
+    const rawCat = String(extra.category || 'other');
+    const category = VALID_CATEGORIES.has(rawCat) ? rawCat : 'other';
     itemsToInsert.push({
       description: desc.slice(0, 255),
-      category: String(extra.category || 'other'),
+      category,
       quantity: qty,
       unit_price: unitPrice,
       line_total: round2(qty * unitPrice),
@@ -290,15 +302,18 @@ billingRoutes.post('/invoices/:pk/pay', requireAuth, async (c) => {
   if (!checkInvoiceAccess(user, Number(existing.patient_id))) {
     return c.json({ detail: 'Not authorized to pay this invoice.' }, 403);
   }
-  if (existing.status === 'paid') {
-    return c.json({ detail: 'Invoice is already paid.' }, 400);
+  if (existing.status !== 'unpaid') {
+    return c.json({ detail: `Cannot pay an invoice with status '${String(existing.status)}'.` }, 400);
   }
 
   const ts = nowIso();
-  await c.env.DB
-    .prepare("UPDATE billing_invoices SET status = 'paid', payment_method = ?, paid_at = ?, updated_at = ? WHERE id = ?")
+  const upd = await c.env.DB
+    .prepare("UPDATE billing_invoices SET status = 'paid', payment_method = ?, paid_at = ?, updated_at = ? WHERE id = ? AND status = 'unpaid'")
     .bind(method, ts, ts, id)
     .run();
+  if (!upd.meta.changes) {
+    return c.json({ detail: 'Invoice status changed concurrently; please refresh.' }, 409);
+  }
 
   await recordAuditLog(c, {
     action: 'UPDATE',
@@ -306,6 +321,36 @@ billingRoutes.post('/invoices/:pk/pay', requireAuth, async (c) => {
     resource_id: id!,
     patient_id: Number(existing.patient_id),
     details: `Marked ${String(existing.invoice_number)} PAID via ${method.toUpperCase()}.`,
+  });
+
+  const [updated] = await fetchInvoicesDetailed(c.env.DB, 'WHERE inv.id = ?', [id]);
+  return c.json(updated);
+});
+
+billingRoutes.post('/invoices/:pk/cancel', requireAuth, async (c) => {
+  const user = c.get('user')!;
+  if (!isReceptionOrAdmin(user)) {
+    return c.json({ detail: 'Only reception or administrators can cancel invoices.' }, 403);
+  }
+  const id = parseIntId(c.req.param('pk'));
+  const existing = id ? await c.env.DB.prepare('SELECT * FROM billing_invoices WHERE id = ?').bind(id).first<Record<string, unknown>>() : null;
+  if (!existing) return c.json({ detail: 'Not found.' }, 404);
+  if (existing.status !== 'unpaid') {
+    return c.json({ detail: `Cannot cancel an invoice with status '${String(existing.status)}'.` }, 400);
+  }
+
+  const upd = await c.env.DB
+    .prepare("UPDATE billing_invoices SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'unpaid'")
+    .bind(nowIso(), id)
+    .run();
+  if (!upd.meta.changes) return c.json({ detail: 'Invoice status changed concurrently; please refresh.' }, 409);
+
+  await recordAuditLog(c, {
+    action: 'UPDATE',
+    resource_type: 'InvoiceCancelled',
+    resource_id: id!,
+    patient_id: Number(existing.patient_id),
+    details: `Cancelled invoice ${String(existing.invoice_number)}.`,
   });
 
   const [updated] = await fetchInvoicesDetailed(c.env.DB, 'WHERE inv.id = ?', [id]);

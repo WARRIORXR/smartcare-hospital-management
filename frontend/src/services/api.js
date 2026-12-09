@@ -31,13 +31,19 @@ const processQueue = (error, token = null) => {
   failedQueue = [];
 };
 
+const PUBLIC_PATHS = ['/', '/doctors', '/login', '/register', '/forgot-password', '/reset-password'];
+
 const clearAuthAndRedirect = () => {
   localStorage.removeItem('smartcare_access_token');
   localStorage.removeItem('smartcare_refresh_token');
   localStorage.removeItem('smartcare_user');
-  if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-    const next = encodeURIComponent(`${window.location.pathname}${window.location.search}`);
-    window.location.href = `/login?next=${next}`;
+  if (typeof window !== 'undefined') {
+    const path = window.location.pathname;
+    const isPublic = PUBLIC_PATHS.some((p) => (p === '/' ? path === '/' : path === p || path.startsWith(`${p}/`)));
+    if (!isPublic) {
+      const next = encodeURIComponent(`${path}${window.location.search}`);
+      window.location.href = `/login?next=${next}`;
+    }
   }
 };
 

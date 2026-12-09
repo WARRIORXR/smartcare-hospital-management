@@ -16,37 +16,32 @@ import { useToast } from '../../context/ToastContext';
 
 const PatientJourneyModal = ({ isOpen, onClose, patientId, initialData = null }) => {
   const { showToast } = useToast();
-  const [journeyData, setJourneyData] = useState(initialData);
-  const [loading, setLoading] = useState(!initialData);
-  const [error, setError] = useState(null);
+  const [journeyState, setJourneyState] = useState({ patientId: null, data: null, error: null });
   const [downloadingKey, setDownloadingKey] = useState(null);
 
   useEffect(() => {
     if (!isOpen || !patientId || initialData) return undefined;
 
     let active = true;
-    Promise.resolve().then(async () => {
-      if (!active) return;
-      try {
-        setLoading(true);
-        setError(null);
-        const data = await hospitalService.getPatientJourney(patientId);
-        if (active) setJourneyData(data);
-      } catch (err) {
+    hospitalService
+      .getPatientJourney(patientId)
+      .then((data) => {
+        if (active) setJourneyState({ patientId, data, error: null });
+      })
+      .catch((err) => {
         console.error('Failed to load patient journey', err);
-        if (active) setError('Could not load the care journey. Try again.');
-      } finally {
-        if (active) setLoading(false);
-      }
-    });
+        if (active) setJourneyState({ patientId, data: null, error: 'Could not load the care journey. Try again.' });
+      });
 
     return () => {
       active = false;
     };
   }, [isOpen, patientId, initialData]);
 
-  const effectiveJourneyData = initialData ?? journeyData;
-  const effectiveLoading = initialData ? false : loading;
+  const matchingState = isOpen && patientId && String(journeyState.patientId) === String(patientId) ? journeyState : null;
+  const effectiveJourneyData = initialData ?? matchingState?.data ?? null;
+  const error = matchingState?.error ?? null;
+  const effectiveLoading = Boolean(isOpen && patientId && !initialData && !matchingState);
 
   const handleDownloadLabReport = async (record) => {
     try {

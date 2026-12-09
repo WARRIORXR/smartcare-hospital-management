@@ -20,7 +20,7 @@ import PageLoader from '../../components/common/PageLoader';
 import { usePolling } from '../../hooks/usePolling';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import TokenTicket from '../../components/common/TokenTicket';
-import { formatDate, formatClock, formatRoom, humanize, tokenQrValue } from '../../utils/format';
+import { formatDate, formatClock, formatRoom, humanize, toDateInput, tokenQrValue } from '../../utils/format';
 
 const ACTIVE_STATUSES = ['waiting', 'called', 'in_progress'];
 const STATUS_BADGE = {
@@ -58,6 +58,7 @@ const MyTokens = () => {
 
   const [tokens, setTokens] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [filter, setFilter] = useState('all'); // 'all' | 'active' | 'history'
   const [enlargedToken, setEnlargedToken] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
@@ -66,6 +67,7 @@ const MyTokens = () => {
   const [ratingToken, setRatingToken] = useState(null);
   const [ratingVal, setRatingVal] = useState(5);
   const [ratingComment, setRatingComment] = useState('');
+  const [submittingRating, setSubmittingRating] = useState(false);
 
   const showAlert = useCallback((type, message) => showToast(message, type), [showToast]);
 
@@ -78,7 +80,15 @@ const MyTokens = () => {
 
   const ticketFacts = (token, ahead) => {
     const when = whenLabel(token);
+    const isFuture = Boolean(token.appointment_date && token.appointment_date > toDateInput());
     if (token.status === 'waiting') {
+      if (isFuture) {
+        return [
+          { label: t('passesFieldVisitType'), value: token.time_slot ? t('passesTypeAdvance') : t('passesTypeWalkIn') },
+          { label: t('portalFieldDate'), value: when },
+          { label: t('portalFieldQueueNo'), value: token.token_number ? `#${token.token_number}` : '—' },
+        ];
+      }
       const wait = ahead * (token.avg_consult_minutes || DEFAULT_CONSULT_MINUTES);
       return [
         {
@@ -112,15 +122,30 @@ const MyTokens = () => {
       try {
         const tokenData = await opdService.getMyTokens();
         setTokens(Array.isArray(tokenData) ? tokenData : tokenData?.results || []);
+        setLoadError(false);
       } catch (err) {
         console.error('Failed to load patient tokens', err);
-        if (notify) showAlert('error', t('passesErrLoadTokens'));
+        if (notify) {
+          setLoadError(true);
+          showAlert('error', t('passesErrLoadTokens'));
+        }
       } finally {
         setLoading(false);
       }
     },
     [showAlert, t]
   );
+
+  useEffect(() => {
+    if (!enlargedToken && !ratingToken) return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (enlargedToken) setEnlargedToken(null);
+      if (ratingToken) setRatingToken(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [enlargedToken, ratingToken]);
 
   useEffect(() => {
     if (!isPatient) return undefined;
@@ -141,8 +166,9 @@ const MyTokens = () => {
 
   const handleSubmitRating = async (e) => {
     e.preventDefault();
-    if (!ratingToken) return;
+    if (!ratingToken || submittingRating) return;
     try {
+      setSubmittingRating(true);
       await hospitalService.submitFeedback({
         doctor: ratingToken.doctor,
         token: ratingToken.id,
@@ -155,6 +181,8 @@ const MyTokens = () => {
       loadData();
     } catch (err) {
       showAlert('error', apiErrorMessage(err, t('passesErrSaveRating')));
+    } finally {
+      setSubmittingRating(false);
     }
   };
 
@@ -194,7 +222,7 @@ const MyTokens = () => {
 
   return (
     <div className="page space-y-6 py-8">
-      <div className="page-header">
+      <div className={`page-header ${enlargedToken ? 'print-hidden' : ''}`}>
         <div>
           <h1 className="page-title">{t('passesTitle')}</h1>
           <p className="page-desc">{t('passesDesc')}</p>
@@ -209,7 +237,7 @@ const MyTokens = () => {
         </div>
       </div>
 
-      <div role="tablist" aria-label="Show tokens" className="tabs">
+      <div role="tablist" aria-label="Show tokens" className={`tabs ${enlargedToken ? 'print-hidden' : ''}`}>
         {tabs.map(([key, label, count]) => (
           <button
             key={key}
@@ -227,6 +255,13 @@ const MyTokens = () => {
 
       {loading ? (
         <PageLoader label={t('passesLoading')} />
+      ) : loadError && tokens.length === 0 ? (
+        <div role="alert" className="alert alert-danger justify-between">
+          <p>{t('passesErrLoadTokens')}</p>
+          <button type="button" onClick={() => loadData(true)} className="btn btn-secondary btn-sm">
+            Retry
+          </button>
+        </div>
       ) : ordered.length === 0 ? (
         <div className="card empty-state">
           <h2 className="text-base font-medium text-ink">{t('passesEmptyTitle')}</h2>
@@ -236,7 +271,7 @@ const MyTokens = () => {
           </button>
         </div>
       ) : (
-        <ul className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <ul className={`grid grid-cols-1 gap-6 lg:grid-cols-2 ${enlargedToken ? 'print-hidden' : ''}`}>
           {ordered.map((token) => {
             const ahead = token.tokens_ahead !== undefined ? token.tokens_ahead : Math.max(0, (token.queue_position || 1) - 1);
             const priority = priorityLabel(token.priority);
@@ -325,7 +360,7 @@ const MyTokens = () => {
       {/* Large QR pass */}
       {enlargedToken && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Your token pass">
-          <div className="absolute inset-0 bg-ink/50" onClick={() => setEnlargedToken(null)} />
+          <div className="print-hidden absolute inset-0 bg-ink/50" onClick={() => setEnlargedToken(null)} />
           <div className="card relative w-full max-w-sm p-6 text-center">
             <button
               type="button"
@@ -342,7 +377,7 @@ const MyTokens = () => {
             </span>
 
             <div className="mt-4 inline-block rounded-xl bg-white p-3 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
-              <QRCodeSVG value={tokenQrValue(enlargedToken)} size={200} level="H" />
+              <QRCodeSVG value={tokenQrValue(enlargedToken)} size={200} level="H" aria-hidden="true" />
             </div>
             <p className="mt-2 text-xs text-faint">{t('passesScanCheckIn')}</p>
 
@@ -439,8 +474,8 @@ const MyTokens = () => {
               <button type="button" onClick={() => setRatingToken(null)} className="btn btn-secondary">
                 {t('passesBtnRatingCancel')}
               </button>
-              <button type="submit" className="btn btn-primary">
-                {t('passesBtnRatingSubmit')}
+              <button type="submit" disabled={submittingRating} className="btn btn-primary">
+                {submittingRating ? 'Saving…' : t('passesBtnRatingSubmit')}
               </button>
             </div>
           </form>

@@ -221,7 +221,7 @@
   }
 
   .card-header {
-    @apply flex items-center justify-between gap-3 px-5 py-3 border-b border-hairline;
+    @apply flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-hairline;
   }
 
   .card-title {
