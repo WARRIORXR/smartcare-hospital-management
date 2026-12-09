@@ -247,7 +247,7 @@ const HospitalOverview = () => {
           className="pointer-events-none absolute inset-0 hidden lg:block"
           style={{
             background:
-              'linear-gradient(90deg, var(--color-page) 0%, var(--color-page) 38%, rgba(247, 244, 238, 0.42) 68%, rgba(247, 244, 238, 0.16) 100%)',
+              'linear-gradient(90deg, var(--color-page) 0%, var(--color-page) 38%, rgba(247, 244, 238, 0.28) 68%, transparent 100%)',
           }}
         />
         <div
